@@ -34,6 +34,33 @@ fn opening_with_defaults_is_clean_and_matches_the_core() {
 }
 
 #[test]
+fn an_empty_sidecar_falls_back_to_the_app_defaults() {
+    let dir = std::env::temp_dir().join(format!(
+        "qcaa-empty-sidecar-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let docx = dir.join("fixture.docx");
+    std::fs::copy(fixture(), &docx).unwrap();
+    let sidecar = qcaa_core::state::default_save_path(&docx);
+    std::fs::write(&sidecar, r#"{"version":3,"blocks":[],"tables":[]}"#).unwrap();
+
+    let (session, stats) = Session::open(&docx, true).expect("open");
+    assert!(stats.loaded);
+    assert_eq!(
+        session.view().counts.total,
+        428,
+        "an empty sidecar must not leave tables and captions unset"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_manual_override_is_undoable_and_redoable() {
     let mut session = open_defaults();
     let before = session.view().counts.total;

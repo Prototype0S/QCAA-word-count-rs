@@ -65,7 +65,8 @@ from the document.
 | --- | --- | --- |
 | Python fresh suggestions (Thonny) | 1078 | count, count, exclude, exclude |
 | Rust fresh suggestions (`qcaa-parity`) | 1081 | identical, `PARITY OK` |
-| Rust app default (tables count-all) | 1119 | all four count |
+| Rust app default (tables and captions counted) | 1145 | all four count |
+| Rust app after **Exclude captions** | 1119 | all four count |
 | Python saved decisions | 1142 | all four count |
 | Rust loading the same saved file | 1145 | all four count |
 
@@ -74,17 +75,20 @@ others — are counted as measurements instead of Python's equations
 (deviation 10). Beyond that the engines agree on every span and suggestion.
 The remaining 61-word gap is decisions, not counting:
 
-- **26 caption words**: `Figure 1…`, `Figure 2…`, `Table 1…`. The saved Python
-  file auto-accepted these blocks as counted; QCAA lists captions as excluded
-  visual elements. Rust keeps them excluded.
+- **26 caption words**: `Figure 1…`, `Figure 2…`, `Table 1…`. The app now counts
+  them by default for a maximum safety total, like tables; the **Exclude
+  captions** button removes them in one click. QCAA lists captions as excluded
+  visual elements, and the strict suggestions still exclude them.
 - **38 table words**: the calculation table (17) and the raw-data table (21).
   The saved file set both to count-all; QCAA excludes calculations and raw or
   processed table data. Rust's suggestions excluded both.
 
-So 1,081 is the rules-compliant suggestion total, 1,119 is the app's
-count-all-tables default, and 1,145 counts captions as well. The old
-`_decisions.md` log labels the caption words `flagged:body`; that was an older
-build. The current build labels them `R-CAPTION` and resolves them.
+So 1,081 is the rules-compliant suggestion total, 1,145 is the app's
+maximum default (tables and captions counted), and 1,119 is one click away via
+**Exclude captions**. Excluding the data and calculation tables too reaches the
+strict 1,081. The old `_decisions.md` log labels the caption words
+`flagged:body`; that was an older build. The current build labels them
+`R-CAPTION` and counts them by default.
 
 Table evidence matched the content: modifications and risk tables
 (prose 0.50/0.67) counted; the calculation table (operators 0.30) and the
@@ -110,6 +114,10 @@ Everything below was re-run after the last UI/behaviour changes:
   −33 then reset 428; word click 429, undo 428; scroll position preserved
   (900 → 900); confidence filters/search/collapse work; save, report and log
   all write; picker opens and pastes paths.
+- Captions safety default on Science7: opens 1145 (tables and captions
+  counted), **Exclude captions** gives 1119, **Count all captions** returns
+  1145, and a saved exclusion reopens at 1119. An empty but valid decisions
+  file falls back to 1145, not the bare suggestion total.
 - Collapsing the confidence section is remembered in `localStorage` and closed
   on first run.
 
@@ -142,7 +150,8 @@ Release build: fresh open of the fixture shows 428 — the 425 suggestion total
 plus 3 words in the table the suggestions exclude, because the app now opens
 with every table counted (deviation 9). Opening with the fixture's saved
 decisions shows 453 and equals the CLI restore axis. On Science7 the fresh app
-shows 1119, its save → reopen stays 1119, and the section words sum to 1119.
+shows 1145 (tables and captions counted), **Exclude captions** gives 1119, its
+save → reopen preserves that choice, and the section words sum to the total.
 
 ## Reproducing the Thonny run
 

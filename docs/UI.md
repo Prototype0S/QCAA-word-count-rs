@@ -139,11 +139,14 @@ without ever appearing), so the app does not use them.
 The exports overwrite their own previous output and never the document. A
 short confirmation appears under the total showing what was written.
 
-**Tables start on count-all.** Opening a document counts every table's readable
-words; the head shows `count all`, `headers`, `exclude` and `reset` so a raw
-data or calculation table can be excluded in one click. This is the app's
-default, not the parity suggestion: `qcaa-parity` still dumps Python-matching
-suggestions (deviation 9).
+**Tables and captions start counted.** Opening a document counts every table's
+readable words and every caption block, so the first number is the maximum
+(worst-case) total and nothing is silently dropped. Each table head shows
+`count all`, `headers`, `exclude` and `reset`; a single **Exclude captions**
+button under the toolbar removes all caption blocks and turns into **Count all
+captions** when they are excluded. This is the app's default, not the parity
+suggestion: `qcaa-parity` still dumps Python-matching suggestions
+(deviation 9).
 
 ## Accuracy
 

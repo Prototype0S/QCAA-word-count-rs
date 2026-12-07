@@ -343,6 +343,19 @@ pub struct Decisions {
     pub citations_counted: BTreeSet<String>,
 }
 
+impl Decisions {
+    /// True when nothing was saved: no block, table, span, note or citation
+    /// choice. A valid but empty sidecar carries no user intent, so the app
+    /// can fall back to its defaults instead of showing a bare suggestion total.
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+            && self.tables.is_empty()
+            && self.blocks.is_empty()
+            && self.notes.is_empty()
+            && self.citations_counted.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ParseOptions {
     /// python-docx resolves style names through its own style object.

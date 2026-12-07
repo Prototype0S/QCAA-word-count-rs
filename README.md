@@ -16,6 +16,8 @@ the Python reference tool in `reference/`, which remains the parity oracle.
 - Colours the document: counted, excluded, citation, flagged, region.
 - Wraps each table in a head with **count all**, **headers**, **exclude** and
   **reset**, so a raw-data or calculation table is one click away from excluded.
+- Opens with tables and captions counted, so the first number is a maximum
+  worst-case total; **Exclude captions** removes them in one click.
 - Shows confidence everywhere: a summary meter, a delayed hover card per word,
   and a searchable review list of low-confidence decisions.
 - Exports an HTML report and a JSON/CSV decision log beside the document.
@@ -32,7 +34,7 @@ the Python reference tool in `reference/`, which remains the parity oracle.
 | Footnotes and endnotes (unless bibliographical) | Bibliography and reference list |
 | Abbreviations, initialisms, units, chemical formulas | Appendixes (default; reviewer can include) |
 |  | In-text citations and page numbers |
-|  | Captions, by-lines, banners, call-outs |
+|  | Captions, by-lines, banners, call-outs (captions counted by default here; one click excludes them) |
 
 Two consequences worth knowing:
 
@@ -42,8 +44,11 @@ Two consequences worth knowing:
   judgement — is this table data or information, is this footnote
   bibliographical — the app suggests and the reviewer decides.
 
-Tables default to **count all** in the app, because silently dropping a table
-undercounts. Suggestion-mode parity with Python still excludes data tables.
+Tables and captions default to **counted** in the app, so the opening total is
+the maximum possible; silently dropping content is the worse error. One button
+excludes all captions, each table head excludes that table, and suggestion-mode
+parity with Python still excludes both. The strict suggestion total is the
+smallest of the three.
 
 ## Install and run
 
@@ -66,7 +71,8 @@ Requirements: Rust 1.74 or newer, and the Tauri v2 Windows prerequisites
 1. **Open .docx**, drag a file onto the window, or paste a path into the path
    bar. The in-app browser starts in Documents; folders first, `.docx` only.
 2. Read the total and the buckets in the summary. Click any word to toggle
-   count/exclude; click a table head to change how its cells are treated.
+   count/exclude; click a table head to change how its cells are treated, or
+   **Exclude captions** to drop all caption blocks from the maximum total.
 3. Hover a word for 1.5 s to see its decision, rule, reason and confidence.
 4. Open **Needs review** to sort, filter or search the scored decisions. Click
    a row to jump to that word.

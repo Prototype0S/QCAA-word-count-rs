@@ -14,7 +14,7 @@ use qcaa_core::model::{
     ChoiceRecord, Decision, Decisions, Document, Footnote, NoteKind, NoteSuggestion, Region,
     TableAnswer, TableClass,
 };
-use qcaa_core::pipeline::{prepare, suggested_decisions};
+use qcaa_core::pipeline::{default_decisions, prepare, suggested_decisions};
 use qcaa_core::regions::apply_regional_decisions;
 use qcaa_core::state::{load_decisions, save_decisions};
 use qcaa_core::stated::extract_stated_count;
@@ -837,6 +837,44 @@ fn test_caption_suggestion_excludes() {
             Some(Decision::Exclude)
         );
     }
+}
+
+#[test]
+fn test_default_counts_captions_for_a_maximum_total() {
+    let body = format!(
+        "{}{}{}",
+        heading("Introduction"),
+        common::paragraph(&["The reaction rate rose with temperature."]),
+        common::paragraph(&["Figure 1: Reaction rate versus temperature."])
+    );
+    let (_docx, document) = prepared("caption-default", &body);
+    let caption = document
+        .blocks
+        .iter()
+        .find(|block| block.region_record.rule_id.as_deref() == Some("R-CAPTION"))
+        .expect("caption detected");
+
+    let suggestions = suggested_decisions(&document);
+    assert_eq!(
+        suggestions
+            .blocks
+            .get(&caption.block_index.to_string())
+            .map(|choice| choice.decision),
+        Some(Decision::Exclude)
+    );
+
+    let defaults = default_decisions(&document);
+    assert_eq!(
+        defaults
+            .blocks
+            .get(&caption.block_index.to_string())
+            .map(|choice| choice.decision),
+        Some(Decision::Count)
+    );
+    assert!(
+        count_words(&document, &defaults).total > count_words(&document, &suggestions).total,
+        "default must be the larger safety total"
+    );
 }
 
 #[test]

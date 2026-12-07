@@ -24,6 +24,7 @@ const dom = {
   total: document.getElementById("total"),
   delta: document.getElementById("delta"),
   stated: document.getElementById("stated"),
+  captions: document.getElementById("captions"),
   buckets: document.getElementById("buckets"),
   sections: document.getElementById("sections"),
   notes: document.getElementById("notes"),
@@ -463,6 +464,14 @@ function renderPanel() {
     dom.stated.hidden = true;
   }
 
+  const captions = view.blocks.filter((block) => block.caption);
+  const captionsCounted = captions.length > 0 && captions.every((block) => block.decision === "count");
+  dom.captions.hidden = captions.length === 0;
+  dom.captions.textContent = captionsCounted ? "Exclude captions" : "Count all captions";
+  dom.captions.title = captionsCounted
+    ? "Captions are counted so the total is a maximum; exclude them for QCAA's visual-element rule"
+    : "Count every caption block for a maximum total";
+
   dom.buckets.replaceChildren();
   for (const [key, words] of counts.buckets) {
     const item = el("li");
@@ -695,6 +704,11 @@ dom.exportLog.addEventListener("click", () => {
     .catch((error) => alert(String(error)));
 });
 document.getElementById("suggest").addEventListener("click", () => call("use_suggestions"));
+dom.captions.addEventListener("click", () => {
+  const captions = (state.view?.blocks || []).filter((block) => block.caption);
+  const allCounted = captions.length > 0 && captions.every((block) => block.decision === "count");
+  call("set_captions", { counted: !allCounted });
+});
 dom.filter.addEventListener("change", renderDocument);
 
 function updateReviewState() {

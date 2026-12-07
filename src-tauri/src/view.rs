@@ -32,6 +32,7 @@ pub struct BlockView {
     pub rule: Option<String>,
     pub reason: Option<String>,
     pub manual: bool,
+    pub caption: bool,
     pub words: u32,
     pub span_count: u32,
     pub spans: Vec<SpanView>,
@@ -242,6 +243,7 @@ pub fn document_view(
                     .blocks
                     .get(&block.block_index.to_string())
                     .is_some_and(|choice| choice.source == Source::Manual),
+                caption: block.region_record.rule_id.as_deref() == Some("R-CAPTION"),
                 words: spans.iter().map(|span| span.words).sum(),
                 span_count: spans.len() as u32,
                 spans,

@@ -144,12 +144,33 @@ pub fn suggested_decisions(document: &Document) -> Decisions {
 /// What the app opens a document with: the suggested decisions, except every
 /// table starts on "count all". A reviewer can still exclude a table with one
 /// click, but the default never silently throws table words away.
+/// The app's opening state: a deliberate upper bound, not the QCAA suggestion.
+///
+/// Tables and captions are counted so nothing is silently dropped; a student
+/// can exclude either in one click. `suggested_decisions` keeps the stricter
+/// Python-matching answers for parity.
 pub fn default_decisions(document: &Document) -> Decisions {
     let mut decisions = suggested_decisions(document);
     for table in &document.tables {
         decisions
             .tables
             .insert(table.table_index.to_string(), TableAnswer::CountAll);
+    }
+    for block in &document.blocks {
+        if block.region_record.rule_id.as_deref() == Some("R-CAPTION") {
+            decisions.blocks.insert(
+                block.block_index.to_string(),
+                ChoiceRecord {
+                    decision: Decision::Count,
+                    rule_id: Some("R-CAPTION".into()),
+                    reason: Some(
+                        "Default: captions counted so the total is a maximum - exclude them for QCAA's visual-element rule"
+                            .into(),
+                    ),
+                    source: Source::Default,
+                },
+            );
+        }
     }
     decisions
 }

@@ -36,9 +36,11 @@ impl Session {
         } else {
             (pipeline::default_decisions(&document), LoadStats::default())
         };
-        // No sidecar (or an unreadable one) means a fresh review, not an empty
-        // decision set: start from the app defaults so tables are counted.
-        if !stats.loaded {
+        // No sidecar, an unreadable one, or one that saved no choices means a
+        // fresh review: start from the app defaults so tables and captions are
+        // counted. An intentionally empty choice set is not a state the UI can
+        // produce; "Reset to defaults" saves the defaults themselves.
+        if !stats.loaded || decisions.is_empty() {
             decisions = pipeline::default_decisions(&document);
         }
         Ok((
@@ -263,6 +265,29 @@ pub fn set_citation(
             session.decisions.citations_counted.insert(key);
         } else {
             session.decisions.citations_counted.remove(&key);
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn set_captions(state: State<'_, AppState>, counted: bool) -> Result<DocumentView, String> {
+    edit(&state, |session| {
+        let caption_blocks: Vec<u32> = session
+            .document
+            .blocks
+            .iter()
+            .filter(|block| block.region_record.rule_id.as_deref() == Some("R-CAPTION"))
+            .map(|block| block.block_index)
+            .collect();
+        let (decision, reason) = if counted {
+            ("count", "Captions counted for a maximum total")
+        } else {
+            ("exclude", "Captions excluded as visual elements")
+        };
+        for index in caption_blocks {
+            let record = choice(decision, "R-CAPTION", reason)?;
+            session.decisions.blocks.insert(index.to_string(), record);
         }
         Ok(())
     })

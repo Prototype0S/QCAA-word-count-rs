@@ -17,6 +17,7 @@ pub fn run() {
             session::set_table,
             session::set_note,
             session::set_citation,
+            session::set_captions,
             session::use_suggestions,
             session::undo,
             session::redo,

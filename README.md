@@ -1,2 +1,138 @@
-# qcaa word count rs
-A tuff QCAA word count tool made in rust to be a standalone desktop app, made in collaboratio with DeepSeek AI
+# QCAA Word Count
+
+A native Windows desktop app that counts a `.docx` the way QCAA defines a
+written response — not the way Word does. Every word is classified, shown in
+colour, and open to review, so the total can be explained rather than trusted.
+
+Built in Rust with a Tauri shell and a plain HTML/CSS/JS frontend. Ported from
+the Python reference tool in `reference/`, which remains the parity oracle.
+
+> Independent tool. Not affiliated with or endorsed by QCAA. Always sanity-check
+> a total against the current syllabus before submitting.
+
+## What it does
+
+- Opens a `.docx` and counts words per the QCAA inclusion/exclusion rules.
+- Colours the document: counted, excluded, citation, flagged, region.
+- Wraps each table in a head with **count all**, **headers**, **exclude** and
+  **reset**, so a raw-data or calculation table is one click away from excluded.
+- Shows confidence everywhere: a summary meter, a delayed hover card per word,
+  and a searchable review list of low-confidence decisions.
+- Exports an HTML report and a JSON/CSV decision log beside the document.
+- No autosave, by design. Nothing is written next to your document unless you
+  press Save, Report or Log.
+
+## Counting rules
+
+| Counted | Excluded |
+| --- | --- |
+| Body text, title, headings, subheadings | Title page, contents, abstract |
+| Tables, figures and diagrams holding information, not raw data | Raw or processed data in tables, figures, diagrams |
+| Quotations | Numbers, symbols, equations, calculations, dates |
+| Footnotes and endnotes (unless bibliographical) | Bibliography and reference list |
+| Abbreviations, initialisms, units, chemical formulas | Appendixes (default; reviewer can include) |
+|  | In-text citations and page numbers |
+|  | Captions, by-lines, banners, call-outs |
+
+Two consequences worth knowing:
+
+- **Units count, bare numbers do not.** `5 kg` and `5kg` are one word each; a
+  bare `42` is zero.
+- **Ambiguity is surfaced, not guessed silently.** Where QCAA needs human
+  judgement — is this table data or information, is this footnote
+  bibliographical — the app suggests and the reviewer decides.
+
+Tables default to **count all** in the app, because silently dropping a table
+undercounts. Suggestion-mode parity with Python still excludes data tables.
+
+## Install and run
+
+**Prebuilt:** run `target\release\qcaa-desktop.exe`. Windows 10/11 with the
+WebView2 runtime (installed by default on current Windows) is all it needs. The
+build is a single executable; the UI is embedded at compile time.
+
+**Build from source:**
+
+```powershell
+cargo build --release -p qcaa-desktop
+.\target\release\qcaa-desktop.exe
+```
+
+Requirements: Rust 1.74 or newer, and the Tauri v2 Windows prerequisites
+(MSVC build tools, WebView2). `rust-version` is pinned in `Cargo.toml`.
+
+## Using it
+
+1. **Open .docx**, drag a file onto the window, or paste a path into the path
+   bar. The in-app browser starts in Documents; folders first, `.docx` only.
+2. Read the total and the buckets in the summary. Click any word to toggle
+   count/exclude; click a table head to change how its cells are treated.
+3. Hover a word for 1.5 s to see its decision, rule, reason and confidence.
+4. Open **Needs review** to sort, filter or search the scored decisions. Click
+   a row to jump to that word.
+5. **Save** writes `<name>_qcaa_decisions.json` beside the document. **Report**
+   writes a standalone HTML report; **Log** writes JSON and CSV exports.
+
+Shortcuts: `O` open, `S`/`Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
+redo, `Esc` close the picker, `Enter` open the selected file.
+
+Four themes ship: Light, Midnight Emerald, Arctic Ice and Royal Sapphire. The
+choice is remembered on the machine.
+
+## Accuracy
+
+The count is the product. Parity is checked span by span against the Python
+reference, not just by totals.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/verify.ps1
+```
+
+That runs formatting, clippy with warnings denied, the workspace tests, and both
+parity axes (fresh suggestions and restored decisions). The known deviations
+are listed in [docs/PARITY.md](docs/PARITY.md); `tools/diff_parity.py
+--allow-known` filters exactly those and nothing else.
+
+- Reference: 128 Python tests pass; Rust reproduces the fixture at 425
+  suggestions / 453 restored.
+- Sections reconcile with the total — blocks + tables + footnotes = total.
+- A real student report (`10.3_Science7.docx`) was audited end to end; see
+  [docs/AUDIT.md](docs/AUDIT.md).
+- Fuzzers cover token classification and damaged `.docx` archives.
+
+Do not "fix" a failing count by editing a fixture or widening `--allow-known`.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `crates/core` | Ingest, classification, regions, citations, tables, footnotes, counting |
+| `crates/parity` | `qcaa-parity`, the CLI dump used by the parity gates |
+| `crates/export` | JSON/CSV decision-log writers |
+| `crates/report` | Standalone HTML report |
+| `src-tauri` | Desktop shell, session commands and view model |
+| `ui` | Frontend: no bundler, no framework, embedded assets |
+| `reference` | Verbatim Python port source and tests (parity oracle) |
+| `fixtures` | Synthetic stress document, saved decisions, generator |
+| `tools` | Parity, corpus, fuzz and dump scripts |
+| `docs` | [AUDIT](docs/AUDIT.md), [PARITY](docs/PARITY.md), [UI](docs/UI.md), [PORTING](docs/PORTING.md) |
+
+`corpus/` is git-ignored: real student reports are not committed. To check a
+real document against Python, put it in `corpus/` and run
+`tools/check_corpus.ps1`.
+
+## Known limitations
+
+- `.docx` only; no `.doc`, PDF or ODT.
+- Image-only figures have no extractable text, so only their captions are seen.
+- Headers and footers are skipped, which correctly drops page numbers.
+- The HTML report has its own fixed light/dark palette and does not follow the
+  app theme.
+- The installer is not built or signed; the executable is the distribution.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+Built in collaboration with DeepSeek AI, based on the original Python tool and
+its QCAA rule specification.

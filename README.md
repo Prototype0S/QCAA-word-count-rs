@@ -52,19 +52,33 @@ smallest of the three.
 
 ## Install and run
 
-**Prebuilt:** run `target\release\qcaa-desktop.exe`. Windows 10/11 with the
-WebView2 runtime (installed by default on current Windows) is all it needs. The
-build is a single executable; the UI is embedded at compile time.
+**Installer (for sharing):** send this one file; the recipient needs no Rust,
+no Node and no build tools:
+
+```
+target\release\bundle\nsis\QCAA Word Count_0.1.0_x64-setup.exe
+```
+
+It is 2.5 MB, installs for the current user only (no admin prompt), adds a Start
+Menu shortcut, and uninstalls from Windows Settings. Windows 10/11 with WebView2
+is required; the installer downloads it only if the machine is missing it. The
+installer is unsigned, so SmartScreen shows "Windows protected your PC" on first
+run — **More info → Run anyway**.
+
+**Portable exe:** run `target\release\qcaa-desktop.exe`. The UI is embedded, so
+this single file is the whole app.
 
 **Build from source:**
 
 ```powershell
-cargo build --release -p qcaa-desktop
-.\target\release\qcaa-desktop.exe
+cargo tauri build --bundles nsis
+# portable exe:  target\release\qcaa-desktop.exe
+# installer:     target\release\bundle\nsis\QCAA Word Count_0.1.0_x64-setup.exe
 ```
 
-Requirements: Rust 1.74 or newer, and the Tauri v2 Windows prerequisites
-(MSVC build tools, WebView2). `rust-version` is pinned in `Cargo.toml`.
+Requirements: Rust 1.74 or newer, Tauri CLI v2, and the Tauri Windows
+prerequisites (MSVC build tools, WebView2). `rust-version` is pinned in
+`Cargo.toml`.
 
 ## Using it
 
@@ -134,7 +148,7 @@ real document against Python, put it in `corpus/` and run
 - Headers and footers are skipped, which correctly drops page numbers.
 - The HTML report has its own fixed light/dark palette and does not follow the
   app theme.
-- The installer is not built or signed; the executable is the distribution.
+- The installer is built but not code-signed, so SmartScreen warns on first run.
 
 ## Licence
 

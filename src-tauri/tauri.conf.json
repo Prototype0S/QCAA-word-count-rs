@@ -23,7 +23,27 @@
     }
   },
   "bundle": {
-    "active": false,
-    "targets": "all"
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Prototype0S",
+    "copyright": "Copyright (c) 2026 Prototype0S",
+    "shortDescription": "Counts a QCAA written response the way QCAA defines it.",
+    "longDescription": "Opens a .docx, classifies every word against the QCAA inclusion/exclusion rules, and reports a reviewable total. Everything stays on the machine.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English"],
+        "compression": "lzma"
+      }
+    }
   }
 }

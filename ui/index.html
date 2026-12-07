@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QCAA Word Count</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" class="empty">
+  <header class="topbar">
+    <div class="brand">QCAA<span>word count</span></div>
+    <div class="doc-title" id="doc-title">No document open</div>
+    <div class="actions">
+      <select id="theme" title="Theme" aria-label="Theme">
+        <option value="light">Light</option>
+        <option value="emerald">Midnight Emerald</option>
+        <option value="ice">Arctic Ice</option>
+        <option value="sapphire">Royal Sapphire</option>
+      </select>
+      <button id="open" class="primary">Open .docx</button>
+      <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
+      <button id="save" title="Save decisions (Ctrl+S)" disabled>Save</button>
+      <button id="export" title="Export HTML report" disabled>Report</button>
+      <button id="export-log" title="Export decision log (JSON or CSV)" disabled>Log</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="document" id="document"></section>
+
+    <aside class="panel" id="panel" hidden>
+      <div class="score">
+        <div class="score-num" id="total">0</div>
+        <div class="score-label">words counted</div>
+        <div class="score-delta" id="delta"></div>
+        <div class="tool-conf" id="tool-conf" hidden>
+          <div class="tool-conf-head">
+            <span>Tool confidence</span>
+            <span id="tool-conf-pct" class="conf-pct"></span>
+          </div>
+          <div class="conf-meter wide">
+            <span class="conf-fill" id="tool-conf-fill"></span>
+          </div>
+          <div class="tool-conf-note" id="tool-conf-note"></div>
+        </div>
+      </div>
+      <div class="stated" id="stated" hidden></div>
+
+      <div class="toolbar">
+        <button id="suggest" class="wide">Reset to defaults</button>
+        <select id="filter" title="Filter blocks">
+          <option value="all">All blocks</option>
+          <option value="excluded">Excluded only</option>
+          <option value="counted">Counted only</option>
+          <option value="flagged">Flagged only</option>
+          <option value="lowconf">Needs review</option>
+        </select>
+      </div>
+
+      <ul class="legend" id="legend" aria-label="Word colours">
+        <li class="l-count"><span class="swatch"></span>counted</li>
+        <li class="l-cite"><span class="swatch"></span>citation</li>
+        <li class="l-flag"><span class="swatch"></span>needs review</li>
+        <li class="l-region"><span class="swatch"></span>excluded by region</li>
+      </ul>
+
+      <div class="section" id="review-section" hidden>
+        <button class="section-toggle" id="review-toggle" aria-expanded="true" aria-controls="review-body">
+          <span>Confidence review</span>
+          <span class="chevron" aria-hidden="true"></span>
+        </button>
+        <div id="review-body">
+          <div class="review-controls">
+            <select id="review-sort" aria-label="Sort by confidence">
+              <option value="low">Lowest first</option>
+              <option value="high">Highest first</option>
+            </select>
+            <select id="review-filter" aria-label="Filter by confidence">
+              <option value="all">All decisions</option>
+              <option value="under90">Below 90%</option>
+              <option value="under70">Below 70%</option>
+            </select>
+            <input id="review-search" type="search" spellcheck="false" placeholder="Search word or rule" aria-label="Search decisions">
+          </div>
+          <ul class="items review" id="review"></ul>
+          <div class="review-count" id="review-count"></div>
+        </div>
+      </div>
+
+      <div class="section" id="buckets-section">
+        <h2>Where the words went</h2>
+        <ul class="buckets" id="buckets"></ul>
+      </div>
+
+      <div class="section" id="sections-section">
+        <h2>By section</h2>
+        <ul class="buckets" id="sections"></ul>
+      </div>
+
+      <div class="section" id="notes-section" hidden>
+        <h2>Footnotes</h2>
+        <ul class="items" id="notes"></ul>
+      </div>
+
+      <div class="section" id="citations-section" hidden>
+        <h2>Citations</h2>
+        <ul class="items" id="citations"></ul>
+      </div>
+
+      <div class="section" id="notices-section" hidden>
+        <h2>Notices</h2>
+        <ul class="notices" id="notices"></ul>
+      </div>
+
+      <div class="foot" id="path"></div>
+    </aside>
+  </main>
+</div>
+<div id="span-tip" class="span-tip" hidden>
+  <div class="tip-word"></div>
+  <div class="tip-row"><span class="tip-key">Decision</span><span class="tip-decision"></span></div>
+  <div class="tip-row"><span class="tip-key">Rule</span><span class="tip-rule"></span></div>
+  <div class="tip-row"><span class="tip-key">Reason</span><span class="tip-reason"></span></div>
+  <div class="tip-conf"><span class="tip-key">Confidence</span><span class="tip-meter"></span><span class="tip-pct"></span></div>
+</div>
+<div id="picker" class="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-label="Open a report">
+    <header class="modal-head">
+      <span>Open a report</span>
+      <button id="picker-close" class="modal-close" aria-label="Close">×</button>
+    </header>
+    <input
+      class="picker-path"
+      id="picker-path"
+      type="text"
+      spellcheck="false"
+      autocomplete="off"
+      aria-label="Folder or document path"
+      placeholder="Paste a folder or .docx path, then press Enter"
+    />
+    <ul class="picker-list" id="picker-list"></ul>
+    <footer class="modal-foot">
+      <button id="picker-up">Up</button>
+      <span class="spacer"></span>
+      <button id="picker-open" class="primary" disabled>Open</button>
+    </footer>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

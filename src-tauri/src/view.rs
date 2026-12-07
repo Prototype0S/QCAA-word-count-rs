@@ -1,0 +1,409 @@
+//! The JSON the UI renders. One shape for every command that returns state,
+//! so the frontend never has to reconcile two models.
+
+use qcaa_core::citations::citation_ranges;
+use qcaa_core::count::{block_decision, compute_sections, effective_span, table_is_excluded};
+use qcaa_core::model::{
+    CountResult, Decision, DecisionRecord, Decisions, Document, NoteSuggestion, Source, TableAnswer,
+};
+use qcaa_core::text::make_spans;
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub struct SpanView {
+    pub id: String,
+    pub text: String,
+    pub decision: String,
+    pub rule: Option<String>,
+    pub reason: Option<String>,
+    pub source: String,
+    pub confidence: Option<f32>,
+    pub manual: bool,
+    pub words: u32,
+}
+
+#[derive(Serialize)]
+pub struct BlockView {
+    pub index: u32,
+    pub block_type: String,
+    pub level: Option<u32>,
+    pub region: String,
+    pub decision: String,
+    pub rule: Option<String>,
+    pub reason: Option<String>,
+    pub manual: bool,
+    pub words: u32,
+    pub span_count: u32,
+    pub spans: Vec<SpanView>,
+}
+
+#[derive(Serialize)]
+pub struct CellView {
+    pub block_index: u32,
+    pub spans: Vec<SpanView>,
+}
+
+#[derive(Serialize)]
+pub struct TableView {
+    pub index: usize,
+    pub region: String,
+    pub suggestion: String,
+    pub confidence: f32,
+    pub answer: String,
+    pub words: u32,
+    pub rows: Vec<Vec<CellView>>,
+}
+
+#[derive(Serialize)]
+pub struct NoteView {
+    pub uid: String,
+    pub text: String,
+    pub suggestion: String,
+    pub confidence: f32,
+    pub decision: String,
+    pub words: u32,
+    pub manual: bool,
+}
+
+#[derive(Serialize)]
+pub struct SectionView {
+    pub heading: String,
+    pub words: u32,
+    pub tables: u32,
+}
+
+#[derive(Serialize)]
+pub struct CountView {
+    pub total: u32,
+    pub stated_count: Option<u32>,
+    pub buckets: Vec<(String, u32)>,
+    pub sections: Vec<SectionView>,
+    pub math_objects: u32,
+    pub unresolved_spans: u32,
+    pub unresolved_footnotes: u32,
+    pub confidence: f32,
+    pub low_confidence: u32,
+}
+
+#[derive(Serialize)]
+pub struct DocumentView {
+    pub path: String,
+    pub filename: String,
+    pub notices: Vec<String>,
+    pub counts: CountView,
+    pub blocks: Vec<BlockView>,
+    pub tables: Vec<TableView>,
+    pub notes: Vec<NoteView>,
+    pub citations: Vec<CitationView>,
+    pub dirty: bool,
+}
+
+#[derive(Serialize)]
+pub struct CitationView {
+    pub text: String,
+    pub occurrences: u32,
+    pub pattern: Option<String>,
+    pub counted: bool,
+}
+
+fn block_type_name(block_type: qcaa_core::model::BlockType) -> &'static str {
+    use qcaa_core::model::BlockType;
+    match block_type {
+        BlockType::Paragraph => "paragraph",
+        BlockType::Heading => "heading",
+        BlockType::ListItem => "list_item",
+        BlockType::TableCell => "table_cell",
+        BlockType::Footnote => "footnote",
+        BlockType::Endnote => "endnote",
+        BlockType::Caption => "caption",
+        BlockType::Drawing => "drawing",
+        BlockType::TextBox => "text_box",
+    }
+}
+
+fn decision_name(decision: Decision) -> &'static str {
+    match decision {
+        Decision::Count => "count",
+        Decision::Exclude => "exclude",
+        Decision::Flag | Decision::Undecided => "flag",
+    }
+}
+
+fn source_name(source: qcaa_core::model::Source) -> &'static str {
+    match source {
+        qcaa_core::model::Source::Auto => "auto",
+        qcaa_core::model::Source::Manual => "manual",
+        qcaa_core::model::Source::Default => "default",
+    }
+}
+
+fn span_view(record: &DecisionRecord, span: &qcaa_core::model::Span) -> SpanView {
+    SpanView {
+        id: span.id(),
+        text: span.text.clone(),
+        decision: decision_name(record.decision).to_string(),
+        rule: record.rule_id.clone(),
+        reason: record.reason.clone(),
+        source: source_name(record.source).to_string(),
+        confidence: record.confidence,
+        manual: record.source == qcaa_core::model::Source::Manual,
+        words: u32::from(record.decision == Decision::Count),
+    }
+}
+
+fn count_view(document: &Document, decisions: &Decisions, result: &CountResult) -> CountView {
+    CountView {
+        total: result.total,
+        stated_count: result.stated_count,
+        buckets: result
+            .buckets
+            .iter()
+            .map(|(key, words)| (key.clone(), *words))
+            .collect(),
+        sections: compute_sections(document, decisions)
+            .into_iter()
+            .map(|section| SectionView {
+                heading: section.heading,
+                words: section.words,
+                tables: section.tables,
+            })
+            .collect(),
+        math_objects: result.math_objects,
+        unresolved_spans: result.unresolved_spans,
+        unresolved_footnotes: result.unresolved_footnotes,
+        confidence: 1.0,
+        low_confidence: 0,
+    }
+}
+
+pub fn document_view(
+    path: &std::path::Path,
+    document: &Document,
+    decisions: &Decisions,
+    result: &CountResult,
+    dirty: bool,
+) -> DocumentView {
+    let ranges = citation_ranges(document);
+
+    let blocks: Vec<BlockView> = document
+        .blocks
+        .iter()
+        .map(|block| {
+            let record = block_decision(document, decisions, block);
+            // `count_words` decides these two cases once for the whole
+            // block, so the view must too or the colours lie.
+            let flagged = matches!(record.decision, Decision::Flag | Decision::Undecided);
+            // removed block.text();
+            let whole_excluded = record.decision == Decision::Exclude
+                && !block.spans.iter().any(|span| {
+                    decisions
+                        .spans
+                        .get(&span.id())
+                        .is_some_and(|choice| choice.decision == Decision::Count)
+                });
+            let spans: Vec<SpanView> = block
+                .spans
+                .iter()
+                .map(|span| {
+                    let effective = match decisions.spans.get(&span.id()) {
+                        Some(choice) => choice.as_record(),
+                        None => {
+                            let resolved = effective_span(
+                                document,
+                                decisions,
+                                &ranges,
+                                span,
+                                Some(block),
+                                None,
+                            );
+                            // `count_words` drops the whole block whatever the
+                            // span classifiers said, so a span that would
+                            // otherwise count shows the block's reason instead
+                            // of a misleading tick.
+                            if (flagged || whole_excluded) && resolved.decision == Decision::Count {
+                                record.clone()
+                            } else {
+                                resolved
+                            }
+                        }
+                    };
+                    span_view(&effective, span)
+                })
+                .collect();
+            BlockView {
+                index: block.block_index,
+                block_type: block_type_name(block.block_type).to_string(),
+                level: qcaa_core::ingest::heading_level_from_style(block.style_name.as_deref()),
+                region: qcaa_core::regions::region_name(block.region).to_string(),
+                decision: decision_name(record.decision).to_string(),
+                rule: record.rule_id.clone(),
+                reason: record.reason.clone(),
+                manual: decisions
+                    .blocks
+                    .get(&block.block_index.to_string())
+                    .is_some_and(|choice| choice.source == Source::Manual),
+                words: spans.iter().map(|span| span.words).sum(),
+                span_count: spans.len() as u32,
+                spans,
+            }
+        })
+        .collect();
+
+    let tables: Vec<TableView> = document
+        .tables
+        .iter()
+        .map(|table| {
+            let answer = qcaa_core::pipeline::table_answer_for(decisions, table);
+            let excluded_by_region = table_is_excluded(document, decisions, table);
+            let region_record = DecisionRecord::new(
+                Decision::Exclude,
+                "R-REGION",
+                1.0,
+                format!(
+                    "Inherits exclusion from region '{}'",
+                    qcaa_core::regions::region_name(table.region)
+                ),
+                Source::Auto,
+            );
+            let rows = table
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(row_index, row)| {
+                    row.iter()
+                        .map(|cell| {
+                            // removed cell.text();
+                            let spans = cell
+                                .spans
+                                .iter()
+                                .map(|span| {
+                                    let effective = match decisions.spans.get(&span.id()) {
+                                        Some(choice) => choice.as_record(),
+                                        None if excluded_by_region => region_record.clone(),
+                                        None => effective_span(
+                                            document,
+                                            decisions,
+                                            &ranges,
+                                            span,
+                                            Some(cell),
+                                            Some((table, row_index)),
+                                        ),
+                                    };
+                                    span_view(&effective, span)
+                                })
+                                .collect::<Vec<_>>();
+                            CellView {
+                                block_index: cell.block_index,
+                                spans,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            let words = rows
+                .iter()
+                .flatten()
+                .flat_map(|cell| cell.spans.iter())
+                .map(|span| span.words)
+                .sum();
+            TableView {
+                index: table.table_index,
+                region: qcaa_core::regions::region_name(table.region).to_string(),
+                suggestion: format!("{:?}", table.suggestion),
+                confidence: table.suggestion_confidence,
+                answer: match answer {
+                    TableAnswer::CountAll => "count_all",
+                    TableAnswer::ExcludeAll => "exclude_all",
+                    TableAnswer::HeadersOnly => "headers_only",
+                }
+                .to_string(),
+                words,
+                rows,
+            }
+        })
+        .collect();
+
+    let notes = document
+        .footnotes
+        .iter()
+        .map(|note| {
+            let uid = note.uid();
+            let choice = decisions.notes.get(&uid);
+            let decision = match choice {
+                Some(record) => record.decision,
+                None if note.suggestion == NoteSuggestion::Bibliographic => Decision::Exclude,
+                None => Decision::Count,
+            };
+            let words = make_spans(&note.text, u32::MAX)
+                .iter()
+                .filter(|span| {
+                    qcaa_core::classify::classify_span(&span.text, false, "", Some(Source::Auto))
+                        .1
+                        .decision
+                        == Decision::Count
+                })
+                .count() as u32;
+            NoteView {
+                uid,
+                text: note.text.clone(),
+                suggestion: format!("{:?}", note.suggestion),
+                confidence: note.suggestion_confidence,
+                decision: decision_name(decision).to_string(),
+                words: if decision == Decision::Count {
+                    words
+                } else {
+                    0
+                },
+                manual: choice.is_some_and(|c| c.source == Source::Manual),
+            }
+        })
+        .collect();
+
+    let citations = document
+        .citations
+        .iter()
+        .map(|citation| CitationView {
+            text: citation.text.clone(),
+            occurrences: citation.occurrences,
+            pattern: citation.pattern_name.clone(),
+            counted: decisions
+                .citations_counted
+                .contains(&citation.text.to_lowercase()),
+        })
+        .collect();
+
+    let mut counts = count_view(document, decisions, result);
+    let mut sum = 0.0f32;
+    let mut seen = 0u32;
+    for span in blocks.iter().flat_map(|block| block.spans.iter()).chain(
+        tables
+            .iter()
+            .flat_map(|table| table.rows.iter())
+            .flat_map(|row| row.iter())
+            .flat_map(|cell| cell.spans.iter()),
+    ) {
+        if let Some(confidence) = span.confidence {
+            sum += confidence;
+            seen += 1;
+            if confidence < 0.7 {
+                counts.low_confidence += 1;
+            }
+        }
+    }
+    counts.confidence = if seen > 0 { sum / seen as f32 } else { 1.0 };
+
+    DocumentView {
+        path: path.display().to_string(),
+        filename: document
+            .filename
+            .clone()
+            .unwrap_or_else(|| "document".to_string()),
+        notices: document.notices.clone(),
+        counts,
+        blocks,
+        tables,
+        notes,
+        citations,
+        dirty,
+    }
+}

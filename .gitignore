@@ -1,0 +1,25 @@
+# Cargo
+target/
+
+# Tauri generated ACL schemas
+src-tauri/gen/
+
+# Corpus parity dumps
+.parity/
+
+# Parity artefacts
+fixtures/py.json
+fixtures/rs.json
+fixtures/py_load.json
+fixtures/rs_load.json
+fixtures/py_roundtrip.json
+fixtures/*_qcaa_preview.html
+
+# Private corpus: never commit student work
+corpus/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

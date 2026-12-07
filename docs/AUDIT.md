@@ -1,0 +1,154 @@
+# Results audit
+
+Run against `fixtures/qcqa_stress_test.docx` (639 spans, 3 tables, no
+footnotes) plus its saved decisions. Re-run with `tools/verify.ps1` and
+`tools/check_corpus.ps1`; the numbers below are from 7 December 2026.
+
+## Independent runs
+
+| Tool | Interpreter | Suggestions | Restored |
+| --- | --- | --- | --- |
+| Python reference | Thonny 5.0.1 bundled Python 3.14.10 (`python-docx` 1.2.0) | 429 | 457 |
+| Python reference | system CPython 3.15.2 | 429 | 457 |
+| Rust app / `qcaa-parity` | current debug + release builds | 425 | 453 |
+
+The two Python interpreters produce byte-identical parity dumps, so the
+reference result is not an artefact of one interpreter. The Python test suite
+(128 tests) passes under both.
+
+## Re-deriving the total
+
+The total is not accepted on trust. A separate script walks the dump and
+recomputes:
+
+- counted spans in blocks whose region is not excluded (385 suggestions,
+  410 restored), plus
+- counted spans in counted tables (40 / 43), plus
+- counted footnote words (0; the fixture has no footnote text).
+
+Recomputed totals match `result.total` exactly for all four runs:
+
+| Run | Recomputed | Reported |
+| --- | --- | --- |
+| Rust suggestions | 425 | 425 |
+| Rust restored | 453 | 453 |
+| Python suggestions | 429 | 429 |
+| Python restored | 457 | 457 |
+
+The 25-word gap between "spans marked count" and the suggestion total is the
+documented appendix/region behaviour: 12 region-excluded blocks hold 25 spans
+whose base classification is still *count*, but `count_words` skips the whole
+block. Both implementations do this identically. Invariants checked: 639 span
+ids, all unique; tables 3; table answers agree per axis.
+
+## Where the two implementations differ
+
+Per-span diff (`tools/diff_parity.py`):
+
+| Axis | Differing spans | Total delta |
+| --- | --- | --- |
+| Suggestions | 5 | 429 → 425 |
+| Restored | 5 | 457 → 453 |
+
+All five are citations inside counted tables: Python's suggestion pass counts
+them, Rust excludes them (deviation 1 in `docs/PARITY.md`). Four are words and
+one is a number, hence a 4-word delta from 5 spans. No other span, table
+answer, note decision, or bucket differs.
+
+## Real report: `10.3_Science7.docx`
+
+A student report, 4 tables, ~1,180 stated words. The Python preview showed
+1,142; the Rust app showed 1,078 before deviation 10. Both were reproduced
+from the document.
+
+| Run | Total | Table answers |
+| --- | --- | --- |
+| Python fresh suggestions (Thonny) | 1078 | count, count, exclude, exclude |
+| Rust fresh suggestions (`qcaa-parity`) | 1081 | identical, `PARITY OK` |
+| Rust app default (tables count-all) | 1119 | all four count |
+| Python saved decisions | 1142 | all four count |
+| Rust loading the same saved file | 1145 | all four count |
+
+Rust adds 3 words because three bracketed measurements — `(26°C)` and two
+others — are counted as measurements instead of Python's equations
+(deviation 10). Beyond that the engines agree on every span and suggestion.
+The remaining 61-word gap is decisions, not counting:
+
+- **26 caption words**: `Figure 1…`, `Figure 2…`, `Table 1…`. The saved Python
+  file auto-accepted these blocks as counted; QCAA lists captions as excluded
+  visual elements. Rust keeps them excluded.
+- **38 table words**: the calculation table (17) and the raw-data table (21).
+  The saved file set both to count-all; QCAA excludes calculations and raw or
+  processed table data. Rust's suggestions excluded both.
+
+So 1,081 is the rules-compliant suggestion total, 1,119 is the app's
+count-all-tables default, and 1,145 counts captions as well. The old
+`_decisions.md` log labels the caption words `flagged:body`; that was an older
+build. The current build labels them `R-CAPTION` and resolves them.
+
+Table evidence matched the content: modifications and risk tables
+(prose 0.50/0.67) counted; the calculation table (operators 0.30) and the
+numeric results table (numeric 0.64) excluded at suggestion time.
+
+Sections bug found and fixed: caption blocks were excluded from the total but
+still added to section counts, so sections summed to 1,104 against a total of
+1,081. Sections now mirror the counter (deviation 8) and sum to the total on
+both axes.
+
+## Final pass (7 December 2026)
+
+Everything below was re-run after the last UI/behaviour changes:
+
+- `tools/verify.ps1`: fmt, clippy `-D warnings`, workspace tests, both parity
+  axes — all green.
+- `tools/check_corpus.ps1`: stress document passes; Science7 fresh and restored
+  axes both `PARITY OK`.
+- Python reference suite under Thonny 5.0.1: 128 tests pass.
+- `tools/fuzz_classify.py`: 24 decision-changing deviations, all in two documented families (non-ASCII numeric forms, bracketed measurements); 0 unexplained.
+  `tools/fuzz_ingest.py`: 58 damaged archives, 0 crashes, 0 hangs.
+- UI functional pass on the release build: fresh fixture 428; table exclude
+  −33 then reset 428; word click 429, undo 428; scroll position preserved
+  (900 → 900); confidence filters/search/collapse work; save, report and log
+  all write; picker opens and pastes paths.
+- Collapsing the confidence section is remembered in `localStorage` and closed
+  on first run.
+
+Performance on a generated 38,500-span document (Release):
+
+| step | before | after |
+|---|---|---|
+| open + render in the window | 4.09 s | 2.64 s |
+| one-word decision round trip | 367 ms | 303 ms |
+
+The gain is event delegation: five listeners per word became five for the
+whole page (~190,000 fewer handlers). Core timing on the same document:
+prepare 0.61–0.68 s, apply 0.07 s, parity dump 0.58–0.69 s. Counting semantics
+are unchanged; the same totals and parity results hold.
+
+## Determinism and robustness
+
+- Two consecutive Rust dumps are byte-identical.
+- Save → quit → reopen restores 453 both times (Python drifts 457 → 453 on
+  its own round trip; Rust is idempotent, deviation 2).
+- `tools/fuzz_classify.py`: 24 known classifier deviations (non-ASCII digits,
+  equation fragments, and bracketed measurements), 0 unknown.
+- `tools/fuzz_ingest.py`: 58 damaged/tricky archives, 0 crashes, 0 hangs.
+- `tools/verify.ps1`: fmt, clippy, workspace tests (20 suites), both parity
+  axes green.
+
+## UI against the CLI
+
+Release build: fresh open of the fixture shows 428 — the 425 suggestion total
+plus 3 words in the table the suggestions exclude, because the app now opens
+with every table counted (deviation 9). Opening with the fixture's saved
+decisions shows 453 and equals the CLI restore axis. On Science7 the fresh app
+shows 1119, its save → reopen stays 1119, and the section words sum to 1119.
+
+## Reproducing the Thonny run
+
+```powershell
+$t = "$env:LOCALAPPDATA\Programs\Thonny\python.exe"
+& $t -m pip install python-docx
+& $t tools\dump_python.py fixtures\qcqa_stress_test.docx --out py_thonny.json
+Set-Location reference; & $t -m unittest discover -s tests
+```

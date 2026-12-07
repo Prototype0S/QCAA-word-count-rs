@@ -1,0 +1,31 @@
+[package]
+name = "qcaa-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "QCAA word count desktop app"
+
+[lib]
+name = "qcaa_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "qcaa-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+qcaa-core = { path = "../crates/core" }
+qcaa-report = { path = "../crates/report" }
+qcaa-export = { path = "../crates/export" }
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+
+# Serve the embedded `ui/` assets instead of a dev server. There is no
+# bundler, so this must be on in debug builds too.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

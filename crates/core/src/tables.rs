@@ -1,6 +1,6 @@
 //! Table classification and suggested answers.
 
-use crate::classify::{classify_span, is_numeric_token};
+use crate::classify::is_numeric_token;
 use crate::model::{Evidence, Table, TableAnswer, TableClass};
 use crate::text::tokenize;
 use regex::Regex;
@@ -92,14 +92,4 @@ pub fn suggest_table_answer(table: &Table) -> TableAnswer {
         TableClass::Calculation | TableClass::RawData => TableAnswer::ExcludeAll,
         _ => TableAnswer::CountAll,
     }
-}
-
-pub fn table_has_strong_default(table: &Table) -> bool {
-    table.suggestion != TableClass::Ambiguous && table.suggestion_confidence >= 0.5
-}
-
-/// Base classification for a cell span; table-answer overlays live in
-/// `count::effective`.
-pub fn classify_cell_span(text: &str, equation_heavy: bool) -> crate::model::SpanType {
-    classify_span(text, equation_heavy, "", Some(crate::model::Source::Auto)).0
 }

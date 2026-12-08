@@ -103,13 +103,13 @@ decisions most likely to be wrong.
 
 ## Motion
 
-Light, short and skippable. The modal fades and its card rises in (180 ms), a
-freshly opened document fades in once (280 ms, not on every click), the
-confirmation line slides up, and pills ease their colour. All of it sits behind
-`prefers-reduced-motion: no-preference`; with reduced motion the changes are
-instant. Hover reveals wait 1.5 s: a word card and a block's rule/count/exclude
-row (the row appears under the text so the page never shifts under the
-cursor). The delay is interaction, not decoration, so it stays.
+Light, short and skippable. A freshly opened document fades in once (280 ms,
+not on every click), the confirmation line slides up, and pills ease their
+colour. All of it sits behind `prefers-reduced-motion: no-preference`; with
+reduced motion the changes are instant. Hover reveals wait 1.5 s: a word card
+and a block's rule/count/exclude row (the row appears under the text so the page
+never shifts under the cursor). The delay is interaction, not decoration, so it
+stays.
 
 Rules for new UI:
 
@@ -127,15 +127,18 @@ Rules for new UI:
 Native Windows file dialogs proved unreliable (they could return "cancelled"
 without ever appearing), so the app does not use them.
 
-- **Open** shows an in-app browser: folders first, `.docx` files only, Up,
-  double-click to open, Enter for the selected file, Esc to close. It starts
-  in the user's Documents folder. The path bar is editable: paste a folder to
-  jump there, or paste a full `.docx` path and press Enter to open it. Quotes
-  copied by Windows "Copy as path" are stripped.
-- **Home** closes the current document and returns to the start page. Its
-  recent-files list stores up to eight paths locally (never the documents
-  themselves); click one to reopen it, or the `×` to forget it. Going home with
-  unsaved decisions asks first.
+- **Open .docx** (or `Ctrl+O`) returns to the start page instead of opening a
+  floating dialog. The start page lists every `.docx` in the user's Downloads
+  folder, newest first, with size and modified time (Word's `~$` lock files are
+  skipped). Clicking one opens it.
+- **Recent files** on the start page stores up to eight paths locally (never
+  the documents themselves); click one to reopen it, or the `×` to forget it.
+- **Browse other folders** is an inline panel on the start page. Paste a folder
+  to jump there, or paste a full `.docx` path and press Enter to open it.
+  Folders come first and only `.docx` files are listed; quotes copied by
+  Windows "Copy as path" are stripped.
+- **Home** does the same as **Open**: it closes the current document and
+  returns to the start page. Going home with unsaved decisions asks first.
 - **Save** writes `<name>_qcaa_decisions.json` beside the document.
 - **Report** writes `<name>_qcaa_decisions.html` beside the document.
 - **Log** writes `<name>_qcaa_decision_log.json` and `.csv` beside it.

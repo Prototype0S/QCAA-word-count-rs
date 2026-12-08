@@ -88,10 +88,11 @@ The installer and portable exe above are the only files needed afterwards.
 
 ## Using it
 
-1. **Open .docx**, drag a file onto the window, or paste a path into the path
-   bar. The in-app browser starts in Documents; folders first, `.docx` only.
-   **Home** in the top bar returns to the start page, where up to eight recent
-   files are listed for one-click reopening.
+1. **Open .docx** returns to the start page. It lists every `.docx` waiting in
+   your Downloads folder (newest first, with size and time) and up to eight
+   recent files; click one to open it. **Browse other folders** takes a pasted
+   folder or `.docx` path and lists folders first, `.docx` only. Drag a file
+   onto the window at any time.
 2. Read the total and the buckets in the summary. Click any word to toggle
    count/exclude; click a table head to change how its cells are treated,
    **Exclude data tables** for raw/calculation tables, or **Exclude captions**
@@ -102,8 +103,8 @@ The installer and portable exe above are the only files needed afterwards.
 5. **Save** writes `<name>_qcaa_decisions.json` beside the document. **Report**
    writes a standalone HTML report; **Log** writes JSON and CSV exports.
 
-Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
-redo, `Esc` close the picker, `Enter` open the selected file.
+Shortcuts: `Ctrl+O` start page, `Ctrl+S` save, `Ctrl+Z` undo,
+`Ctrl+Shift+Z`/`Ctrl+Y` redo.
 
 Four themes ship: Light, Midnight Emerald, Arctic Ice and Royal Sapphire. The
 choice is remembered on the machine.

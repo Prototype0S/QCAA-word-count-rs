@@ -5,9 +5,8 @@
 //! machine: documents are small, and the traversal order is the spec.
 
 use crate::{
-    classify::is_numeric_token,
-    model::{Block, BlockType, Document, NoteKind, ParseOptions, Table, TableAnswer, TableClass},
-    text::{make_spans, tokenize},
+    model::{Block, BlockType, Document, ParseOptions, Table, TableClass},
+    text::make_spans,
     CoreError, Result, MAX_DOCX_BYTES, MAX_UNCOMPRESSED_BYTES, MAX_ZIP_ENTRIES,
 };
 use regex::Regex;
@@ -713,23 +712,6 @@ fn scan_unread(
     }
     let _ = path;
     Ok(())
-}
-
-pub fn note_kind_for(part: &str) -> NoteKind {
-    if part.contains("endnotes") {
-        NoteKind::Endnote
-    } else {
-        NoteKind::Footnote
-    }
-}
-
-// Re-exported for table classification in `pipeline`.
-pub fn classify_cell_text(cell: &Block) -> bool {
-    tokenize(cell.text()).iter().any(|t| is_numeric_token(t))
-}
-
-pub fn default_answer() -> TableAnswer {
-    TableAnswer::CountAll
 }
 
 #[cfg(test)]

@@ -5,14 +5,14 @@
 //! manual span > citation > table answer > region > base.
 
 use crate::citations::{citation_ranges, span_citation, CitationRange};
-use crate::classify::{classify_span, is_equation_heavy_block};
+use crate::classify::classify_span;
 use crate::model::{
     Block, CountResult, Decision, DecisionRecord, Decisions, Document, NoteSuggestion, Region,
     SectionCount, Source, Span, Table, TableAnswer, TableSummary,
 };
 use crate::regions::region_name;
 use crate::tables::suggest_table_answer;
-use crate::text::{make_spans, tokenize};
+use crate::text::make_spans;
 use std::collections::{BTreeMap, HashMap};
 
 pub fn block_decision(
@@ -663,30 +663,4 @@ pub fn sections_from_detail(document: &Document, detail: &CountDetail) -> Vec<Se
         .into_iter()
         .filter(|s| s.words > 0 || s.tables > 0)
         .collect()
-}
-
-pub fn counted_words(document: &Document, decisions: &Decisions) -> u32 {
-    count_words(document, decisions).total
-}
-
-pub fn total_math(document: &Document) -> u32 {
-    document
-        .blocks
-        .iter()
-        .map(|b| b.math_object_count)
-        .sum::<u32>()
-        + document
-            .tables
-            .iter()
-            .flat_map(|t| t.iter_cells())
-            .map(|c| c.math_object_count)
-            .sum::<u32>()
-}
-
-pub fn is_equation_heavy(block: &Block) -> bool {
-    is_equation_heavy_block(block)
-}
-
-pub fn token_count(text: &str) -> usize {
-    tokenize(text).len()
 }

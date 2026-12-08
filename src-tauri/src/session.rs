@@ -473,6 +473,64 @@ pub fn list_directory(app: tauri::AppHandle, path: Option<String>) -> Result<Dir
     })
 }
 
+#[derive(serde::Serialize)]
+pub struct DownloadEntry {
+    name: String,
+    path: String,
+    bytes: u64,
+    modified_ms: u64,
+}
+
+fn modified_ms(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `.docx` files waiting in Downloads, newest first. This is where reports
+/// are usually left, so the launch page shows them without a dialog.
+#[tauri::command]
+pub fn list_downloads(app: tauri::AppHandle) -> Result<Vec<DownloadEntry>, String> {
+    use tauri::Manager;
+
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
+        .map_err(|error| format!("cannot find the Downloads folder: {error}"))?;
+    let read = std::fs::read_dir(&dir)
+        .map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+    let mut entries = Vec::new();
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Word's ~$ lock files are not documents.
+        if name.starts_with("~$") || !name.to_lowercase().ends_with(".docx") {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        entries.push(DownloadEntry {
+            name,
+            path: display_path(&entry.path()),
+            bytes: metadata.len(),
+            modified_ms: modified_ms(&metadata),
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
 #[tauri::command]
 pub fn save_state(state: State<'_, AppState>, path: Option<String>) -> Result<String, String> {
     let mut guard = state.0.lock().map_err(|_| "session lock poisoned")?;
@@ -536,28 +594,4 @@ pub fn export_decisions(
         json_path.display().to_string(),
         csv_path.display().to_string(),
     ])
-}
-
-#[tauri::command]
-pub fn reveal(path: String) -> Result<(), String> {
-    let target = Path::new(&path);
-    let parent = if target.is_dir() {
-        target
-    } else {
-        target.parent().unwrap_or(Path::new("."))
-    };
-    std::process::Command::new("explorer")
-        .arg(parent)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("cannot open folder: {error}"))
-}
-
-#[tauri::command]
-pub fn open_report(path: String) -> Result<(), String> {
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", &path])
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("cannot open report: {error}"))
 }

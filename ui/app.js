@@ -455,31 +455,90 @@ function matchesFilter(block) {
   return block.decision === "count";
 }
 
+function formatBytes(bytes) {
+  if (!bytes) return "0 KB";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatWhen(ms) {
+  if (!ms) return "";
+  const date = new Date(ms);
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString();
+}
+
+function fileButton(name, meta, path, onOpen) {
+  const button = el("button", "recent-open");
+  button.append(el("span", "recent-name", name), el("span", "recent-meta", meta));
+  button.title = path;
+  button.addEventListener("click", onOpen);
+  return button;
+}
+
+async function fillDownloads(container) {
+  if (!invoke) {
+    container.replaceChildren(el("p", "home-empty", "Run the desktop app to see Downloads."));
+    return;
+  }
+  try {
+    const files = await invoke("list_downloads");
+    container.replaceChildren();
+    if (files.length === 0) {
+      container.append(el("p", "home-empty", "No .docx files in Downloads."));
+      return;
+    }
+    const list = el("ul", "recent-list");
+    for (const file of files) {
+      const item = el("li", "recent-item");
+      item.append(
+        fileButton(
+          file.name,
+          `${formatBytes(file.bytes)} · ${formatWhen(file.modified_ms)}`,
+          file.path,
+          () => openPath(file.path),
+        ),
+      );
+      list.append(item);
+    }
+    container.append(list);
+  } catch (error) {
+    container.replaceChildren(el("p", "home-empty", String(error)));
+  }
+}
+
 function renderHome() {
   const home = el("div", "home");
 
+  const head = el("div", "home-head");
+  head.append(el("h1", "", "Open a report"));
+  head.append(
+    el("p", "", "Drop a .docx here or pick one below. Everything stays on this machine."),
+  );
+  home.append(head);
+
   const drop = el("div", "dropzone");
-  const inner = el("div", "drop-inner");
-  inner.append(el("h1", "", "Drop a .docx here"));
-  inner.append(el("p", "", "Everything stays on this machine. No network, no telemetry."));
-  const choose = el("button", "primary", "Choose a file");
-  choose.addEventListener("click", openDialog);
-  inner.append(choose);
-  drop.append(inner);
+  drop.append(el("div", "drop-inner", "Drop a .docx anywhere in this window"));
   home.append(drop);
+
+  const downloads = el("section", "home-section");
+  downloads.append(el("h2", "", "Downloads"));
+  const downloadsList = el("div", "home-list");
+  downloadsList.append(el("p", "home-empty", "Loading Downloads…"));
+  downloads.append(downloadsList);
+  home.append(downloads);
 
   const recents = readRecent();
   if (recents.length > 0) {
-    const recent = el("div", "recent");
+    const recent = el("section", "home-section");
     recent.append(el("h2", "", "Recent files"));
     const list = el("ul", "recent-list");
     for (const entry of recents) {
       const item = el("li", "recent-item");
       const name = entry.name || filenameOf(entry.path);
-      const open = el("button", "recent-open");
-      open.append(el("span", "recent-name", name), el("span", "recent-path", folderOf(entry.path)));
-      open.title = entry.path;
-      open.addEventListener("click", () => openRecent(entry.path));
+      item.append(fileButton(name, folderOf(entry.path), entry.path, () => openRecent(entry.path)));
       const remove = el("button", "recent-remove", "×");
       remove.title = "Remove from recent files";
       remove.setAttribute("aria-label", `Remove ${name} from recent files`);
@@ -487,14 +546,91 @@ function renderHome() {
         forgetFile(entry.path);
         renderHome();
       });
-      item.append(open, remove);
+      item.append(remove);
       list.append(item);
     }
     recent.append(list);
     home.append(recent);
   }
 
+  home.append(browseSection());
+
   dom.document.replaceChildren(home);
+  fillDownloads(downloadsList);
+}
+
+function browseSection() {
+  const browse = el("details", "browse");
+  browse.append(el("summary", "", "Browse other folders"));
+
+  const body = el("div", "browse-body");
+  const bar = el("div", "browse-bar");
+  const input = el("input", "browse-path");
+  input.type = "text";
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  input.placeholder = "Paste a folder or .docx path, then press Enter";
+  input.setAttribute("aria-label", "Folder or document path");
+  const up = el("button", "browse-up", "Up");
+  up.disabled = true;
+  bar.append(input, up);
+  const list = el("ul", "browse-list");
+  list.append(el("li", "home-empty", "Open this panel to browse Documents."));
+  body.append(bar, list);
+  browse.append(body);
+
+  let listing = null;
+
+  const load = async (path) => {
+    list.replaceChildren(el("li", "home-empty", "Loading…"));
+    try {
+      const data = await invoke("list_directory", { path });
+      listing = data;
+      input.value = data.path;
+      up.disabled = !data.parent;
+      list.replaceChildren();
+      if (data.entries.length === 0) {
+        list.append(el("li", "home-empty", "No folders or .docx files here."));
+      }
+      for (const entry of data.entries) {
+        const item = el("li", entry.is_dir ? "dir" : "file");
+        item.title = entry.path;
+        item.append(
+          el("span", entry.is_dir ? "icon dir-icon" : "icon file-icon"),
+          el("span", "name", entry.name),
+        );
+        item.addEventListener("click", () => {
+          if (entry.is_dir) load(entry.path);
+          else openPath(entry.path);
+        });
+        list.append(item);
+      }
+    } catch (error) {
+      list.replaceChildren(el("li", "home-empty", `Cannot open folder: ${error}`));
+    }
+  };
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const raw = input.value.trim().replace(/^"|"$/g, "").trim();
+    if (!raw) {
+      input.value = listing?.path ?? "";
+      return;
+    }
+    if (/\.docx$/i.test(raw)) openPath(raw);
+    else load(raw);
+  });
+  input.addEventListener("focus", () => input.select());
+  up.addEventListener("click", () => {
+    if (listing?.parent) load(listing.parent);
+  });
+  browse.addEventListener("toggle", () => {
+    if (browse.open && !listing) load(null);
+  });
+
+  return browse;
 }
 
 async function openRecent(path) {
@@ -713,111 +849,22 @@ function render() {
 
 /* ---------- opening ---------- */
 
-const picker = {
-  root: document.getElementById("picker"),
-  list: document.getElementById("picker-list"),
-  path: document.getElementById("picker-path"),
-  open: document.getElementById("picker-open"),
-  up: document.getElementById("picker-up"),
-  close: document.getElementById("picker-close"),
-  selected: null,
-  listing: null,
-};
-
-function setSelected(path) {
-  picker.selected = path;
-  picker.open.disabled = !path;
-  for (const item of picker.list.children) {
-    item.classList.toggle("selected", item.dataset.path === path);
-  }
-}
-
-async function loadDirectory(path) {
-  picker.list.replaceChildren(el("li", "picker-empty", "Loading…"));
-  try {
-    const listing = await invoke("list_directory", { path });
-    picker.listing = listing;
-    picker.path.value = listing.path;
-    picker.up.disabled = !listing.parent;
-    picker.list.replaceChildren();
-    picker.list.scrollTop = 0;
-    if (listing.entries.length === 0) {
-      picker.list.append(el("li", "picker-empty", "No folders or .docx files here."));
-    }
-    for (const entry of listing.entries) {
-      const item = el("li", entry.is_dir ? "dir" : "file");
-      item.dataset.path = entry.path;
-      item.append(el("span", entry.is_dir ? "icon dir-icon" : "icon file-icon"), el("span", "name", entry.name));
-      item.addEventListener("click", () => {
-        if (entry.is_dir) loadDirectory(entry.path);
-        else setSelected(entry.path);
-      });
-      item.addEventListener("dblclick", async () => {
-        if (entry.is_dir) return;
-        const view = await openPath(entry.path);
-        if (view) closePicker();
-      });
-      picker.list.append(item);
-    }
-    setSelected(null);
-    return true;
-  } catch (error) {
-    picker.list.replaceChildren(el("li", "picker-empty", `Cannot open folder: ${error}`));
-    return false;
-  }
-}
-
-// Accepts a path typed or pasted into the address bar: a `.docx` opens
-// straight away, anything else is treated as a folder to browse.
-async function submitPath() {
-  const raw = picker.path.value.trim().replace(/^"|"$/g, "").trim();
-  if (!raw) {
-    picker.path.value = picker.listing?.path ?? "";
+/// The launch page is the file chooser. Open and Home both return here, so the
+/// Downloads list and recents are always one click away.
+async function requestHome() {
+  if (!hasDocument()) {
+    renderHome();
     return;
   }
-  if (/\.docx$/i.test(raw)) {
-    const view = await openPath(raw);
-    if (view) closePicker();
-    else picker.path.value = picker.listing?.path ?? "";
+  if (state.view.dirty && !confirm("Go back to the start page without saving this document's decisions?")) {
     return;
   }
-  const loaded = await loadDirectory(raw);
-  if (!loaded) picker.path.value = picker.listing?.path ?? "";
+  await call("close_document");
+  state.view = null;
+  state.baseline = 0;
+  hideTip();
+  render();
 }
-
-function openPicker() {
-  if (!invoke) return;
-  picker.root.hidden = false;
-  picker.path.value = "";
-  loadDirectory(null);
-  picker.path.focus();
-}
-
-function closePicker() {
-  picker.root.hidden = true;
-  picker.selected = null;
-}
-
-picker.close.addEventListener("click", closePicker);
-picker.path.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
-  event.preventDefault();
-  event.stopPropagation();
-  submitPath();
-});
-picker.path.addEventListener("focus", () => picker.path.select());
-picker.up.addEventListener("click", () => {
-  if (picker.listing?.parent) loadDirectory(picker.listing.parent);
-});
-picker.open.addEventListener("click", () => {
-  if (!picker.selected) return;
-  const path = picker.selected;
-  closePicker();
-  openPath(path);
-});
-picker.root.addEventListener("click", (event) => {
-  if (event.target === picker.root) closePicker();
-});
 
 async function openPath(path) {
   if (!path) return null;
@@ -838,10 +885,6 @@ async function openPath(path) {
   return view ?? null;
 }
 
-function openDialog() {
-  openPicker();
-}
-
 /* ---------- theme ---------- */
 
 dom.theme.value = document.documentElement.dataset.theme || "light";
@@ -856,18 +899,8 @@ dom.theme.addEventListener("change", () => {
 
 /* ---------- wiring ---------- */
 
-document.getElementById("open").addEventListener("click", openDialog);
-document.getElementById("home").addEventListener("click", async () => {
-  if (!hasDocument()) return;
-  if (state.view.dirty && !confirm("Go back to the start page without saving this document's decisions?")) {
-    return;
-  }
-  await call("close_document");
-  state.view = null;
-  state.baseline = 0;
-  hideTip();
-  render();
-});
+document.getElementById("open").addEventListener("click", requestHome);
+document.getElementById("home").addEventListener("click", requestHome);
 dom.undo.addEventListener("click", () => call("undo"));
 dom.redo.addEventListener("click", () => call("redo"));
 
@@ -946,18 +979,9 @@ window.addEventListener("blur", hideTip);
 bindSpanEvents();
 
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !picker.root.hidden) {
-    closePicker();
-    return;
-  }
-  if (event.key === "Enter" && !picker.root.hidden && picker.selected) {
-    event.preventDefault();
-    picker.open.click();
-    return;
-  }
   if (!event.ctrlKey) return;
   const key = event.key.toLowerCase();
-  if (key === "o") { event.preventDefault(); openDialog(); }
+  if (key === "o") { event.preventDefault(); requestHome(); }
   if (key === "s") { event.preventDefault(); saveDocument(); }
   if (key === "z" && !event.shiftKey) { event.preventDefault(); call("undo"); }
   if ((key === "z" && event.shiftKey) || key === "y") { event.preventDefault(); call("redo"); }

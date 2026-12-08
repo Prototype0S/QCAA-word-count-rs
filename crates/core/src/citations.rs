@@ -4,7 +4,7 @@
 use crate::model::{Citation, Decision, Document, Region, Source, Span};
 use crate::text::byte_to_char;
 use regex::Regex;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 const NARRATIVE_LEAD_BLACKLIST: &[&str] = &[
@@ -271,13 +271,6 @@ fn rest_word_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^([A-Za-z'’\-]+)").unwrap())
 }
 
-fn loose_candidate_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"\(\s*[A-Z][A-Za-z'’\-]+[^()]{0,60}?(?:19|20)\d{2}[^()]{0,30}?\)").unwrap()
-    })
-}
-
 fn author_is_plausible(matched: &str) -> bool {
     let Some(caps) = first_word_re().captures(matched) else {
         return true;
@@ -473,39 +466,4 @@ pub fn span_citation<'a>(ranges: &'a [CitationRange], span: &Span) -> Option<&'a
         first_range.get_or_insert(containing);
     }
     first_range.filter(|_| saw_alnum)
-}
-
-pub fn find_missed_candidates(document: &Document) -> Vec<String> {
-    let already: HashSet<String> = document
-        .citations
-        .iter()
-        .map(|c| c.text.to_lowercase())
-        .collect();
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for block in citable_blocks(document) {
-        for m in loose_candidate_re().find_iter(block.text()) {
-            let matched = m.as_str();
-            let key = matched.to_lowercase().trim().to_string();
-            if already.contains(&key) || !seen.insert(key) {
-                continue;
-            }
-            if !author_is_plausible(matched) {
-                continue;
-            }
-            out.push(matched.to_string());
-        }
-    }
-    out
-}
-
-pub fn count_occurrences_in_body(document: &Document, needle: &str) -> u32 {
-    if needle.is_empty() {
-        return 0;
-    }
-    let re = case_insensitive_regex(needle);
-    citable_blocks(document)
-        .iter()
-        .map(|b| re.find_iter(b.text()).count() as u32)
-        .sum()
 }

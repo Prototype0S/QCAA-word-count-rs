@@ -113,7 +113,7 @@ Everything below was re-run after the last UI/behaviour changes:
 - UI functional pass on the release build: fresh fixture 428; table exclude
   −33 then reset 428; word click 429, undo 428; scroll position preserved
   (900 → 900); confidence filters/search/collapse work; save, report and log
-  all write; picker opens and pastes paths.
+  all write; the start page lists Downloads and browses folders.
 - Safety default on Science7: opens 1145 (all tables and captions counted);
   **Exclude data tables** gives 1107; both it and **Exclude captions** give the
   QCAA actual case, 1081. Each button toggles back to the maximum. Saved

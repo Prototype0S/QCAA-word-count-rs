@@ -11,6 +11,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             session::list_directory,
+            session::list_downloads,
             session::open_document,
             session::close_document,
             session::set_span,
@@ -26,8 +27,6 @@ pub fn run() {
             session::save_state,
             session::export_report,
             session::export_decisions,
-            session::reveal,
-            session::open_report,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start QCAA Word Count");

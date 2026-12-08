@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -410,10 +409,4 @@ pub struct SectionCount {
     pub heading: String,
     pub words: u32,
     pub tables: u32,
-}
-
-/// Path to a parsed document plus the save file next to it.
-#[derive(Debug, Clone)]
-pub struct DocPath {
-    pub path: PathBuf,
 }

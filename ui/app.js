@@ -52,6 +52,49 @@ const dom = {
 
 const reviewState = { sort: "low", filter: "all", search: "" };
 
+const RECENT_KEY = "qcaa-recent";
+const RECENT_LIMIT = 8;
+
+function filenameOf(path) {
+  return String(path).split(/[\\/]/).pop() || String(path);
+}
+
+function folderOf(path) {
+  const parts = String(path).split(/[\\/]/);
+  parts.pop();
+  return parts.join("\\");
+}
+
+function readRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    if (!Array.isArray(list)) return [];
+    return list.filter((entry) => entry && typeof entry.path === "string").slice(0, RECENT_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecent(list) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch {
+    /* a locked-down webview can refuse storage; recents are a convenience */
+  }
+}
+
+function rememberFile(path) {
+  const list = readRecent().filter(
+    (entry) => entry.path.toLowerCase() !== String(path).toLowerCase(),
+  );
+  list.unshift({ path, name: filenameOf(path) });
+  writeRecent(list.slice(0, RECENT_LIMIT));
+}
+
+function forgetFile(path) {
+  writeRecent(readRecent().filter((entry) => entry.path !== path));
+}
+
 function confidenceClass(value) {
   if (value == null) return null;
   if (value >= 0.85) return "high";
@@ -341,19 +384,60 @@ function matchesFilter(block) {
   return block.decision === "count";
 }
 
+function renderHome() {
+  const home = el("div", "home");
+
+  const drop = el("div", "dropzone");
+  const inner = el("div", "drop-inner");
+  inner.append(el("h1", "", "Drop a .docx here"));
+  inner.append(el("p", "", "Everything stays on this machine. No network, no telemetry."));
+  const choose = el("button", "primary", "Choose a file");
+  choose.addEventListener("click", openDialog);
+  inner.append(choose);
+  drop.append(inner);
+  home.append(drop);
+
+  const recents = readRecent();
+  if (recents.length > 0) {
+    const recent = el("div", "recent");
+    recent.append(el("h2", "", "Recent files"));
+    const list = el("ul", "recent-list");
+    for (const entry of recents) {
+      const item = el("li", "recent-item");
+      const name = entry.name || filenameOf(entry.path);
+      const open = el("button", "recent-open");
+      open.append(el("span", "recent-name", name), el("span", "recent-path", folderOf(entry.path)));
+      open.title = entry.path;
+      open.addEventListener("click", () => openRecent(entry.path));
+      const remove = el("button", "recent-remove", "×");
+      remove.title = "Remove from recent files";
+      remove.setAttribute("aria-label", `Remove ${name} from recent files`);
+      remove.addEventListener("click", () => {
+        forgetFile(entry.path);
+        renderHome();
+      });
+      item.append(open, remove);
+      list.append(item);
+    }
+    recent.append(list);
+    home.append(recent);
+  }
+
+  dom.document.replaceChildren(home);
+}
+
+async function openRecent(path) {
+  const view = await openPath(path);
+  if (view) return;
+  forgetFile(path);
+  renderHome();
+}
+
 function renderDocument() {
   const view = state.view;
   dom.document.replaceChildren();
   if (!view) {
-    const drop = el("div", "dropzone");
-    const inner = el("div", "drop-inner");
-    inner.append(el("h1", "", "Drop a .docx here"));
-    inner.append(el("p", "", "Everything stays on this machine. No network, no telemetry."));
-    const choose = el("button", "primary", "Choose a file");
-    choose.addEventListener("click", openDialog);
-    inner.append(choose);
-    drop.append(inner);
-    dom.document.append(drop);
+    renderHome();
     return;
   }
 
@@ -665,6 +749,7 @@ async function openPath(path) {
   if (!path) return null;
   const view = await call("open_document", { path, loadSaved: true });
   if (view) {
+    rememberFile(view.path || path);
     state.baseline = view.counts.total;
     render();
     dom.document.classList.remove("fresh");
@@ -694,6 +779,16 @@ dom.theme.addEventListener("change", () => {
 /* ---------- wiring ---------- */
 
 document.getElementById("open").addEventListener("click", openDialog);
+document.getElementById("home").addEventListener("click", () => {
+  if (!hasDocument()) return;
+  if (state.view.dirty && !confirm("Go back to the start page without saving this document's decisions?")) {
+    return;
+  }
+  state.view = null;
+  state.baseline = 0;
+  hideTip();
+  render();
+});
 dom.undo.addEventListener("click", () => call("undo"));
 dom.redo.addEventListener("click", () => call("redo"));
 
@@ -788,7 +883,6 @@ window.addEventListener("keydown", (event) => {
   if ((key === "z" && event.shiftKey) || key === "y") { event.preventDefault(); call("redo"); }
 });
 
-const dropzone = document.getElementById("dropzone");
 for (const type of ["dragenter", "dragover"]) {
   dom.document.addEventListener(type, (event) => {
     event.preventDefault();

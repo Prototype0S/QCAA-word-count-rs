@@ -132,6 +132,10 @@ without ever appearing), so the app does not use them.
   in the user's Documents folder. The path bar is editable: paste a folder to
   jump there, or paste a full `.docx` path and press Enter to open it. Quotes
   copied by Windows "Copy as path" are stripped.
+- **Home** closes the current document and returns to the start page. Its
+  recent-files list stores up to eight paths locally (never the documents
+  themselves); click one to reopen it, or the `×` to forget it. Going home with
+  unsaved decisions asks first.
 - **Save** writes `<name>_qcaa_decisions.json` beside the document.
 - **Report** writes `<name>_qcaa_decisions.html` beside the document.
 - **Log** writes `<name>_qcaa_decision_log.json` and `.csv` beside it.

@@ -86,6 +86,8 @@ prerequisites (MSVC build tools, WebView2). `rust-version` is pinned in
 
 1. **Open .docx**, drag a file onto the window, or paste a path into the path
    bar. The in-app browser starts in Documents; folders first, `.docx` only.
+   **Home** in the top bar returns to the start page, where up to eight recent
+   files are listed for one-click reopening.
 2. Read the total and the buckets in the summary. Click any word to toggle
    count/exclude; click a table head to change how its cells are treated,
    **Exclude data tables** for raw/calculation tables, or **Exclude captions**
@@ -96,7 +98,7 @@ prerequisites (MSVC build tools, WebView2). `rust-version` is pinned in
 5. **Save** writes `<name>_qcaa_decisions.json` beside the document. **Report**
    writes a standalone HTML report; **Log** writes JSON and CSV exports.
 
-Shortcuts: `O` open, `S`/`Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
+Shortcuts: `Ctrl+O` open, `Ctrl+S` save, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
 redo, `Esc` close the picker, `Enter` open the selected file.
 
 Four themes ship: Light, Midnight Emerald, Arctic Ice and Royal Sapphire. The

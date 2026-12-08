@@ -441,20 +441,16 @@ fn trailing_punct(ch: char) -> bool {
 
 /// The citation containing `span`, if any. Pass 2 handles spans that
 /// straddle two adjacent citations.
-pub fn span_citation<'a>(
-    ranges: &'a [CitationRange],
-    block_text: &str,
-    span: &Span,
-) -> Option<&'a CitationRange> {
+pub fn span_citation<'a>(ranges: &'a [CitationRange], span: &Span) -> Option<&'a CitationRange> {
     if ranges.is_empty() {
         return None;
     }
-    let chars: Vec<char> = block_text.chars().collect();
+    // `span.text` is exactly `block_text[char_start..char_end]` because
+    // `make_spans` slices the raw block text. Reading it here avoids
+    // collecting the whole block into a `Vec<char>` once per span.
     let start = span.char_start as usize;
-    let mut end = span.char_end as usize;
-    while end > start && trailing_punct(chars[end - 1]) {
-        end -= 1;
-    }
+    let trimmed = span.text.trim_end_matches(trailing_punct);
+    let end = start + trimmed.chars().count();
     if end <= start {
         return None;
     }
@@ -465,12 +461,12 @@ pub fn span_citation<'a>(
     }
     let mut saw_alnum = false;
     let mut first_range: Option<&CitationRange> = None;
-    for i in start..end {
-        let ch = chars.get(i)?;
+    for (offset, ch) in trimmed.chars().enumerate() {
         if !ch.is_alphanumeric() {
             continue;
         }
         saw_alnum = true;
+        let i = start + offset;
         let containing = ranges
             .iter()
             .find(|r| (r.start as usize) <= i && i < (r.end as usize))?;

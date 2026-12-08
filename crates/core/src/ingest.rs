@@ -188,16 +188,15 @@ fn cell_text(node: Node<'_, '_>) -> (String, u32) {
     (parts.join("\n"), math)
 }
 
-struct Parser<'a> {
+struct Parser {
     styles: HashMap<String, String>,
     opts: ParseOptions,
     document: Document,
     block_index: u32,
     table_index: usize,
-    _xml: &'a XmlDoc<'a>,
 }
 
-impl<'a> Parser<'a> {
+impl Parser {
     fn style_name(&self, node: Node<'_, '_>) -> Option<String> {
         let id = paragraph_style_id(node)?;
         let direct = self.styles.get(&id).cloned().unwrap_or_else(|| id.clone());
@@ -613,9 +612,11 @@ fn ingest_on_stack(path: &Path, opts: ParseOptions) -> Result<Document> {
         .ok_or_else(|| CoreError::docx(path, "word/document.xml is missing"))?;
     let styles_xml = read_part(&mut archive, "word/styles.xml")?.unwrap_or_default();
 
-    let xml = Box::leak(document_xml.into_boxed_str());
-    validate_depth(xml, path)?;
-    let xml_doc = parse_xml(xml, "word/document.xml")?;
+    // `xml_doc` borrows `document_xml`; both are local, so the tree is freed
+    // when this function returns. Leaking the XML here used to keep one full
+    // copy of `word/document.xml` alive for every document ever opened.
+    validate_depth(&document_xml, path)?;
+    let xml_doc = parse_xml(&document_xml, "word/document.xml")?;
     validate_document(&xml_doc, path)?;
 
     let mut parser = Parser {
@@ -627,7 +628,6 @@ fn ingest_on_stack(path: &Path, opts: ParseOptions) -> Result<Document> {
         },
         block_index: 0,
         table_index: 0,
-        _xml: &xml_doc,
     };
 
     if let Some(body) = xml_doc

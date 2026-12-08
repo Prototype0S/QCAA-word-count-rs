@@ -3,7 +3,7 @@
 use crate::captions::detect_captions;
 use crate::citations::collect_citations;
 use crate::classify::{classify_span, is_equation_heavy_block};
-use crate::count::count_words;
+use crate::count::{count_words_detailed, CountDetail};
 use crate::footnotes::{classify_footnote, read_footnotes};
 use crate::ingest::ingest;
 use crate::model::{
@@ -177,9 +177,29 @@ pub fn default_decisions(document: &Document) -> Decisions {
 
 /// Pure recompute. No parse, no mutation.
 pub fn apply(document: &Document, decisions: &Decisions) -> CountResult {
-    let mut result = count_words(document, decisions);
-    result.stated_count = extract_stated_count(document);
-    result
+    let ranges = crate::citations::citation_ranges(document);
+    apply_with_ranges(document, decisions, &ranges)
+}
+
+/// `apply` with citation ranges already computed (once per session).
+pub fn apply_with_ranges(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &std::collections::BTreeMap<u32, Vec<crate::citations::CitationRange>>,
+) -> CountResult {
+    apply_detailed_with_ranges(document, decisions, ranges).result
+}
+
+/// The count plus the per-block totals the view's section list needs, from a
+/// single span walk.
+pub fn apply_detailed_with_ranges(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &std::collections::BTreeMap<u32, Vec<crate::citations::CitationRange>>,
+) -> CountDetail {
+    let mut detail = count_words_detailed(document, decisions, ranges);
+    detail.result.stated_count = extract_stated_count(document);
+    detail
 }
 
 pub fn prepare_and_apply(

@@ -168,8 +168,8 @@ Measured on the release build and NSIS installer:
 |---|---:|---|
 | NSIS installer | 2.50 MB | What you send; current-user, LZMA |
 | Portable exe | 10.81 MB | Was 11.33 MB before `strip = "symbols"` |
-| `target/release` | ~1.64 GB | Build cache only, never shipped |
-| `reference/` | 3.5 MB | Python parity oracle, tests only |
+| `target/release` | ~2.6 GB | Build cache only, never shipped |
+| `reference/` | ~0.8 MB | Python parity oracle, tests only |
 | `fixtures/` | 0.9 MB | Synthetic parity fixtures, tests only |
 
 `strip = "symbols"` in `[profile.release]` removed 0.52 MB with no runtime or
@@ -185,10 +185,36 @@ freed 4.34 GB (now 2.54 GB); `target/` is Git-ignored and never shipped.
 minutes. `[profile.dev] debug = "line-tables-only"` keeps future debug caches
 much smaller while retaining file/line backtraces.
 
-Runtime memory on Science7: 431 MB working set / 294 MB private across the app
-and its WebView2 processes. A blank window is 381 MB / 235 MB, so the document
-adds about 50 MB; the rest is WebView2 itself and is not removable without
-replacing the webview.
+Runtime memory on Science7: about 390 MB working set / 340 MB private across the
+app and its WebView2 processes (the CDP test harness inflates both slightly). A
+blank window is 381 MB / 235 MB, so the document adds little; the rest is
+WebView2 itself and is not removable without replacing the webview.
+
+### Memory and speed pass (8 December 2026)
+
+- `ingest` no longer leaks `word/document.xml`: the `Box::leak` that kept one
+  full XML string alive per opened document is gone.
+- **Home** now calls a `close_document` command, so the parsed document, its
+  decisions and the undo stack are freed on the launch page.
+- Citation ranges are computed once per open and cached on the session instead
+  of recompiled (a regex per citation) on every click.
+- The section list reuses the per-block/per-table totals from the count walk, so
+  a view is one span walk instead of three.
+- Per-span work hoists the block decision out of the inner loop.
+- `span_citation` no longer collects each block into a `Vec<char>` once per span.
+- A word click returns a small delta (counts, the changed span, the block/table
+  total) and patches that one DOM node. The whole document is no longer
+  re-serialised and re-rendered per click.
+- Word nodes keep only `data-span-id`; tooltip data lives in one JS map rather
+  than six attributes per word, and the review list is built only when expanded.
+- Opening renders once; it previously rendered the entire document twice.
+
+Measured on a synthetic 64,040-word / 68,086-span report: open ~1.7 s, word
+click 654 ms → 26 ms, undo (full rebuild) ~460 ms. Science7: open ~90 ms, word
+click 31 ms → 7 ms. Memory on the large report is still dominated by the WebView
+DOM (~1.3 GB at that size); the delta path removes the per-click doubling but
+not the initial DOM cost. Typical reports (a few thousand words) stay under
+~0.5 GB.
 
 The installer is already near its floor: one language, no bundled WebView2
 runtime (downloaded only when missing), embedded UI. Source size is not a

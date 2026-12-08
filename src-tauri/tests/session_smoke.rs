@@ -257,6 +257,118 @@ fn view_words_reconcile_with_the_total_for_every_edit() {
     }
 }
 
+/// The delta patch a word click sends must say exactly what a full rebuild
+/// would say for that span and its block or table.
+#[test]
+fn the_span_delta_matches_the_full_view() {
+    let mut session = open_defaults();
+    let target = session
+        .document
+        .blocks
+        .iter()
+        .flat_map(|block| block.spans.iter())
+        .find(|span| span.base.decision == Decision::Exclude)
+        .expect("an excluded span")
+        .clone();
+    let id = target.id();
+    session
+        .record(|session| {
+            session.decisions.spans.insert(
+                id.clone(),
+                ChoiceRecord {
+                    decision: Decision::Count,
+                    rule_id: Some("I-USER-OVERRIDE".into()),
+                    reason: Some("test".into()),
+                    source: Source::Manual,
+                },
+            );
+            Ok(())
+        })
+        .expect("record");
+
+    let full = session.view();
+    let detail = qcaa_core::pipeline::apply_detailed_with_ranges(
+        &session.document,
+        &session.decisions,
+        &session.ranges,
+    );
+    let counts = qcaa_desktop::view::counts_from_detail(&session.document, &detail);
+    assert_eq!(counts.total, full.counts.total);
+    assert_eq!(counts.sections.len(), full.counts.sections.len());
+
+    let (span, target_info) = qcaa_desktop::view::span_update(
+        &session.document,
+        &session.decisions,
+        &session.ranges,
+        &id,
+    )
+    .expect("delta");
+    let expected = full
+        .blocks
+        .iter()
+        .flat_map(|block| block.spans.iter())
+        .find(|candidate| candidate.id == id)
+        .expect("span in full view");
+    assert_eq!(span.text, expected.text);
+    assert_eq!(span.decision, expected.decision);
+    assert_eq!(span.rule, expected.rule);
+    assert_eq!(span.reason, expected.reason);
+    assert_eq!(span.confidence, expected.confidence);
+    assert_eq!(span.manual, expected.manual);
+    assert_eq!(span.words, expected.words);
+
+    match target_info {
+        qcaa_desktop::view::UpdateTarget::Block {
+            index,
+            words,
+            span_count,
+        } => {
+            let block = full.blocks.iter().find(|b| b.index == index).unwrap();
+            assert_eq!(words, block.words);
+            assert_eq!(span_count, block.span_count);
+        }
+        other => panic!("expected a block target, got {other:?}"),
+    }
+
+    // Same check for a table-cell span.
+    let cell_span = session.document.tables[0]
+        .iter_cells()
+        .flat_map(|cell| cell.spans.iter())
+        .next()
+        .expect("a table span")
+        .clone();
+    let cell_id = cell_span.id();
+    session
+        .record(|session| {
+            session.decisions.spans.insert(
+                cell_id.clone(),
+                ChoiceRecord {
+                    decision: Decision::Count,
+                    rule_id: Some("I-USER-OVERRIDE".into()),
+                    reason: Some("test".into()),
+                    source: Source::Manual,
+                },
+            );
+            Ok(())
+        })
+        .expect("record table edit");
+    let full = session.view();
+    let (_, target_info) = qcaa_desktop::view::span_update(
+        &session.document,
+        &session.decisions,
+        &session.ranges,
+        &cell_id,
+    )
+    .expect("table delta");
+    match target_info {
+        qcaa_desktop::view::UpdateTarget::Table { index, words } => {
+            let table = full.tables.iter().find(|t| t.index == index).unwrap();
+            assert_eq!(words, table.words);
+        }
+        other => panic!("expected a table target, got {other:?}"),
+    }
+}
+
 /// A no-op save must not corrupt or rewrite the document itself.
 #[test]
 fn saving_does_not_mutate_the_parsed_document() {

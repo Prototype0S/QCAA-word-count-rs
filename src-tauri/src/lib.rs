@@ -12,6 +12,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             session::list_directory,
             session::open_document,
+            session::close_document,
             session::set_span,
             session::set_block,
             session::set_table,

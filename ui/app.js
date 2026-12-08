@@ -15,6 +15,11 @@ const state = {
   baseline: 0,
 };
 
+/* Span id -> span object for the rendered document. Keeping tooltip data here
+   means each word node needs no text/rule/reason attributes of its own, which
+   is most of the DOM cost on a large report. */
+const spanIndex = new Map();
+
 const dom = {
   app: document.getElementById("app"),
   theme: document.getElementById("theme"),
@@ -120,13 +125,15 @@ function apply(view) {
   render();
 }
 
-async function call(command, args = {}) {
+async function call(command, args = {}, options = {}) {
   if (!invoke) return;
   try {
     const result = await invoke(command, args);
     // Only state-changing commands return a document view; save and export
     // return paths, and applying those as a view blanked the window.
-    if (result && typeof result === "object" && result.counts) apply(result);
+    if (options.apply !== false && result && typeof result === "object" && result.counts) {
+      apply(result);
+    }
     return result;
   } catch (error) {
     console.error(command, error);
@@ -140,11 +147,11 @@ function hasDocument() {
 
 /* ---------- document rendering ---------- */
 
-function spanElement(span) {
+function spanClasses(span) {
   const kind =
     span.rule === "I-CITATION" ? "w-cite" : String(span.rule || "").startsWith("R-") ? "w-region" : "";
   const conf = confidenceClass(span.confidence);
-  const classes = [
+  return [
     "w",
     `w-${span.decision}`,
     kind,
@@ -153,15 +160,67 @@ function spanElement(span) {
   ]
     .filter(Boolean)
     .join(" ");
-  const node = el("span", classes, span.text);
+}
+
+function spanElement(span) {
+  const node = el("span", spanClasses(span), span.text);
   node.dataset.spanId = span.id;
-  node.dataset.text = span.text;
-  node.dataset.decision = span.decision;
-  node.dataset.rule = span.rule || "";
-  node.dataset.reason = span.reason || "";
-  node.dataset.confidence = span.confidence ?? "";
-  node.dataset.source = span.source;
+  spanIndex.set(span.id, span);
   return node;
+}
+
+/// A word click returns only the changed span and refreshed counts, so the
+/// document DOM is patched in place instead of rebuilt. At 68k spans that is
+/// the difference between one node and the whole page.
+function replaceSpanInView(span) {
+  const view = state.view;
+  for (const block of view.blocks) {
+    const index = block.spans.findIndex((item) => item.id === span.id);
+    if (index >= 0) {
+      block.spans[index] = span;
+      return;
+    }
+  }
+  for (const table of view.tables) {
+    for (const row of table.rows) {
+      for (const cell of row) {
+        const index = cell.spans.findIndex((item) => item.id === span.id);
+        if (index >= 0) {
+          cell.spans[index] = span;
+          return;
+        }
+      }
+    }
+  }
+}
+
+function applySpanUpdate(update) {
+  if (!state.view) return;
+  const { span, target, counts } = update;
+  state.view.counts = counts;
+  state.view.dirty = update.dirty;
+  spanIndex.set(span.id, span);
+  replaceSpanInView(span);
+
+  const node = dom.document.querySelector(`[data-span-id="${CSS.escape(span.id)}"]`);
+  if (node) node.className = spanClasses(span);
+
+  if (target.kind === "block") {
+    const block = state.view.blocks.find((item) => item.index === target.index);
+    if (block) block.words = target.words;
+    const card = dom.document.querySelector(`[data-block-index="${target.index}"]`);
+    const label = card?.querySelector(".block-words");
+    if (label) label.textContent = `${target.words} / ${target.span_count} words`;
+  } else if (target.kind === "table") {
+    const table = state.view.tables.find((item) => item.index === target.index);
+    if (table) table.words = target.words;
+    const card = dom.document.querySelector(`[data-table-index="${target.index}"]`);
+    const label = card?.querySelector(".table-words");
+    if (label) label.textContent = `${target.words} words`;
+  }
+
+  renderChrome();
+  renderPanel();
 }
 
 /// One listener set for the whole page beats five listeners per word: a
@@ -174,8 +233,12 @@ function bindSpanEvents() {
     const node = spanAt(event.target);
     if (!node) return;
     hideTip();
-    const next = node.dataset.decision === "count" ? "exclude" : "count";
-    call("set_span", { id: node.dataset.spanId, decision: next });
+    const next = node.classList.contains("w-count") ? "exclude" : "count";
+    call("set_span", { id: node.dataset.spanId, decision: next }, { apply: false }).then(
+      (update) => {
+        if (update && update.span) applySpanUpdate(update);
+      },
+    );
   });
 
   dom.document.addEventListener("contextmenu", (event) => {
@@ -183,8 +246,12 @@ function bindSpanEvents() {
     if (!node) return;
     event.preventDefault();
     hideTip();
-    if (node.dataset.source === "manual") {
-      call("set_span", { id: node.dataset.spanId, decision: null });
+    if (node.classList.contains("w-manual")) {
+      call("set_span", { id: node.dataset.spanId, decision: null }, { apply: false }).then(
+        (update) => {
+          if (update && update.span) applySpanUpdate(update);
+        },
+      );
     }
   });
 
@@ -226,13 +293,15 @@ function showTip(node, event) {
 }
 
 function fillTip(node) {
-  const percent = node.dataset.confidence === "" ? null : Number(node.dataset.confidence);
-  dom.tip.querySelector(".tip-word").textContent = `"${node.dataset.text}"`;
+  const span = spanIndex.get(node.dataset.spanId);
+  if (!span) return;
+  const percent = span.confidence ?? null;
+  dom.tip.querySelector(".tip-word").textContent = `"${span.text}"`;
   const decision = dom.tip.querySelector(".tip-decision");
-  decision.textContent = node.dataset.decision;
-  decision.className = `tip-decision ${node.dataset.decision}`;
-  dom.tip.querySelector(".tip-rule").textContent = node.dataset.rule || "—";
-  dom.tip.querySelector(".tip-reason").textContent = node.dataset.reason || "—";
+  decision.textContent = span.decision;
+  decision.className = `tip-decision ${span.decision}`;
+  dom.tip.querySelector(".tip-rule").textContent = span.rule || "—";
+  dom.tip.querySelector(".tip-reason").textContent = span.reason || "—";
   const meter = dom.tip.querySelector(".tip-meter");
   const pct = dom.tip.querySelector(".tip-pct");
   if (percent == null) {
@@ -285,6 +354,7 @@ function blockElement(block) {
   if (block.level) card.classList.add(`level-${block.level}`);
   card.dataset.decision = block.decision;
   card.dataset.manual = String(block.manual);
+  card.dataset.blockIndex = block.index;
 
   const head = el("div", "block-head");
   const regionPill = el("span", "pill region", block.region);
@@ -295,7 +365,7 @@ function blockElement(block) {
     else if (block.rule.startsWith("R-") && block.decision === "exclude") rulePill.classList.add("rule-exclude");
     head.append(rulePill);
   }
-  head.append(el("span", "", `${block.words} / ${block.span_count} words`));
+  head.append(el("span", "block-words", `${block.words} / ${block.span_count} words`));
   head.append(el("div", "spacer"));
   if (block.span_count > 0) {
     head.append(
@@ -341,12 +411,13 @@ function regionDivider(region) {
 function tableElement(table) {
   const card = el("div", "table-card");
   card.dataset.decision = table.answer === "exclude_all" ? "exclude" : "count";
+  card.dataset.tableIndex = table.index;
 
   const head = el("div", "table-head");
   head.append(el("span", "pill", `table ${table.index + 1}`));
   head.append(el("span", "pill region", table.region));
   head.append(el("span", `pill answer-${table.answer}`, table.answer.replace("_", " ")));
-  head.append(el("span", "", `${table.words} words`));
+  head.append(el("span", "table-words", `${table.words} words`));
   head.append(meter(table.confidence), percentLabel(table.confidence));
   head.append(el("div", "spacer"));
   head.append(
@@ -435,6 +506,7 @@ async function openRecent(path) {
 
 function renderDocument() {
   const view = state.view;
+  spanIndex.clear();
   dom.document.replaceChildren();
   if (!view) {
     renderHome();
@@ -584,7 +656,9 @@ function renderPanel() {
     dom.sections.append(item);
   }
 
-  renderReview(view);
+  // The review list is the most expensive panel section; build it only while
+  // its section is expanded. Opening it later renders on demand.
+  if (!reviewSection.classList.contains("collapsed")) renderReview(view);
 
   dom.notes.replaceChildren();
   document.getElementById("notes-section").hidden = view.notes.length === 0;
@@ -747,9 +821,13 @@ picker.root.addEventListener("click", (event) => {
 
 async function openPath(path) {
   if (!path) return null;
-  const view = await call("open_document", { path, loadSaved: true });
+  // `apply: false` stops `call` rendering the whole document once, only for
+  // `openPath` to render it again below. One build, and the baseline is set
+  // before that build so the "since opening" delta starts at zero.
+  const view = await call("open_document", { path, loadSaved: true }, { apply: false });
   if (view) {
     rememberFile(view.path || path);
+    state.view = view;
     state.baseline = view.counts.total;
     render();
     dom.document.classList.remove("fresh");
@@ -779,11 +857,12 @@ dom.theme.addEventListener("change", () => {
 /* ---------- wiring ---------- */
 
 document.getElementById("open").addEventListener("click", openDialog);
-document.getElementById("home").addEventListener("click", () => {
+document.getElementById("home").addEventListener("click", async () => {
   if (!hasDocument()) return;
   if (state.view.dirty && !confirm("Go back to the start page without saving this document's decisions?")) {
     return;
   }
+  await call("close_document");
   state.view = null;
   state.baseline = 0;
   hideTip();
@@ -851,6 +930,7 @@ const reviewSection = document.getElementById("review-section");
 function setReviewOpen(open) {
   reviewSection.classList.toggle("collapsed", !open);
   reviewToggle.setAttribute("aria-expanded", String(open));
+  if (open && state.view) renderReview(state.view);
   try {
     localStorage.setItem("qcaa-review-open", open ? "1" : "0");
   } catch {

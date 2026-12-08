@@ -53,12 +53,11 @@ fn manual_span(decisions: &Decisions, span: &Span) -> Option<DecisionRecord> {
 
 fn citation_for<'a>(
     ranges: &'a BTreeMap<u32, Vec<CitationRange>>,
-    block_text: &str,
     span: &Span,
     decisions: &Decisions,
 ) -> Option<&'a CitationRange> {
     let ranges = ranges.get(&span.block_index)?;
-    let range = span_citation(ranges, block_text, span)?;
+    let range = span_citation(ranges, span)?;
     if decisions
         .citations_counted
         .contains(&range.text.to_lowercase())
@@ -116,8 +115,37 @@ pub fn effective_span(
         }
     }
 
+    let record = block.map(|block| block_decision(document, decisions, block));
+    resolve_span(decisions, ranges, span, block, record.as_ref())
+}
+
+/// `effective_span` for a span in a block whose decision was already resolved.
+/// Saves a decisions-map lookup and a `DecisionRecord` clone per span.
+pub fn effective_span_in_block(
+    decisions: &Decisions,
+    ranges: &BTreeMap<u32, Vec<CitationRange>>,
+    span: &Span,
+    block: &Block,
+    block_record: &DecisionRecord,
+) -> DecisionRecord {
+    if let Some(record) = manual_span(decisions, span) {
+        return record;
+    }
+    resolve_span(decisions, ranges, span, Some(block), Some(block_record))
+}
+
+/// The overlay for a span once the manual-span choice has been ruled out
+/// (`None`). Public so the view can reuse its own manual lookup instead of
+/// repeating it.
+pub fn resolve_span(
+    decisions: &Decisions,
+    ranges: &BTreeMap<u32, Vec<CitationRange>>,
+    span: &Span,
+    block: Option<&Block>,
+    block_record: Option<&DecisionRecord>,
+) -> DecisionRecord {
     if let Some(block) = block {
-        let record = block_decision(document, decisions, block);
+        let record = block_record.expect("block decision supplied with the block");
         if record.decision == Decision::Exclude {
             // Region exclusions applied during `_prepare` overwrite span
             // records with R-REGION. Appendix/caption exclusions applied
@@ -141,8 +169,7 @@ pub fn effective_span(
         }
     }
 
-    let text = block.map(|b| b.text()).unwrap_or("");
-    if let Some(range) = citation_for(ranges, text, span, decisions) {
+    if let Some(range) = citation_for(ranges, span, decisions) {
         return DecisionRecord::new(
             Decision::Exclude,
             "I-CITATION",
@@ -197,6 +224,36 @@ fn note_decision(
 
 pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
     let ranges = citation_ranges(document);
+    count_words_with_ranges(document, decisions, &ranges)
+}
+
+/// A count plus the per-block and per-table counted words that the section
+/// breakdown needs. Reusing them avoids a second full span walk per view.
+pub struct CountDetail {
+    pub result: CountResult,
+    pub(crate) block_words: HashMap<u32, u32>,
+    pub(crate) table_words: HashMap<usize, u32>,
+}
+
+/// `count_words` with citation ranges already computed. The ranges depend only
+/// on the document, so the session builds them once at open instead of on every
+/// edit.
+pub fn count_words_with_ranges(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &BTreeMap<u32, Vec<CitationRange>>,
+) -> CountResult {
+    count_words_detailed(document, decisions, ranges).result
+}
+
+/// The full count plus the per-block/per-table totals used by the sections.
+pub fn count_words_detailed(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &BTreeMap<u32, Vec<CitationRange>>,
+) -> CountDetail {
+    let mut block_words: HashMap<u32, u32> = HashMap::new();
+    let mut table_words: HashMap<usize, u32> = HashMap::new();
     let mut buckets: BTreeMap<String, u32> = BTreeMap::new();
     let mut samples: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut total: u32 = 0;
@@ -210,6 +267,7 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
     for block in &document.blocks {
         math_objects += block.math_object_count;
         let record = block_decision(document, decisions, block);
+        let mut block_count = 0u32;
 
         if record.decision == Decision::Exclude {
             let has_manual_count = block.spans.iter().any(|s| {
@@ -227,6 +285,7 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
                     block.text(),
                     block.spans.len() as u32,
                 );
+                block_words.insert(block.block_index, 0);
                 continue;
             }
         }
@@ -240,14 +299,16 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
                 block.spans.len() as u32,
             );
             unresolved_spans += block.spans.len() as u32;
+            block_words.insert(block.block_index, 0);
             continue;
         }
 
         // removed block.text();
         for span in &block.spans {
-            let decision = effective_span(document, decisions, &ranges, span, Some(block), None);
+            let decision = effective_span_in_block(decisions, ranges, span, block, &record);
             if decision.decision == Decision::Count {
                 total += 1;
+                block_count += 1;
             } else {
                 let rule = decision.rule_id.clone().unwrap_or_else(|| "unknown".into());
                 let key = format!("excluded:{rule}");
@@ -261,6 +322,7 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
                 }
             }
         }
+        block_words.insert(block.block_index, block_count);
     }
 
     for table in &document.tables {
@@ -278,6 +340,7 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
             *buckets
                 .entry("table:excluded (in excluded region)".to_string())
                 .or_insert(0) += n;
+            table_words.insert(table.table_index, 0);
             continue;
         }
 
@@ -297,7 +360,7 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
                     let decision = effective_span(
                         document,
                         decisions,
-                        &ranges,
+                        ranges,
                         span,
                         Some(cell),
                         Some((table, row_index)),
@@ -330,6 +393,7 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
         if excluded > 0 {
             *buckets.entry(format!("table:{label}")).or_insert(0) += excluded;
         }
+        table_words.insert(table.table_index, counted);
     }
 
     for footnote in &document.footnotes {
@@ -388,17 +452,21 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
         .filter(|c| c.source == Source::Manual)
         .count() as u32;
 
-    CountResult {
-        total,
-        buckets,
-        bucket_samples: samples,
-        tables: table_summaries,
-        citations,
-        footnotes,
-        math_objects,
-        unresolved_spans,
-        unresolved_footnotes,
-        stated_count: None,
+    CountDetail {
+        result: CountResult {
+            total,
+            buckets,
+            bucket_samples: samples,
+            tables: table_summaries,
+            citations,
+            footnotes,
+            math_objects,
+            unresolved_spans,
+            unresolved_footnotes,
+            stated_count: None,
+        },
+        block_words,
+        table_words,
     }
 }
 
@@ -407,6 +475,15 @@ pub fn count_words(document: &Document, decisions: &Decisions) -> CountResult {
 /// nothing, so the section words always add up to `count_words`'s total.
 pub fn compute_sections(document: &Document, decisions: &Decisions) -> Vec<SectionCount> {
     let ranges = citation_ranges(document);
+    compute_sections_with_ranges(document, decisions, &ranges)
+}
+
+/// `compute_sections` with citation ranges already computed for the session.
+pub fn compute_sections_with_ranges(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &BTreeMap<u32, Vec<CitationRange>>,
+) -> Vec<SectionCount> {
     let mut counted_by_index: HashMap<u32, u32> = HashMap::new();
     for block in &document.blocks {
         let record = block_decision(document, decisions, block);
@@ -429,7 +506,7 @@ pub fn compute_sections(document: &Document, decisions: &Decisions) -> Vec<Secti
             .spans
             .iter()
             .filter(|s| {
-                effective_span(document, decisions, &ranges, s, Some(block), None).decision
+                effective_span_in_block(decisions, ranges, s, block, &record).decision
                     == Decision::Count
             })
             .count() as u32;
@@ -449,7 +526,7 @@ pub fn compute_sections(document: &Document, decisions: &Decisions) -> Vec<Secti
                     if effective_span(
                         document,
                         decisions,
-                        &ranges,
+                        ranges,
                         span,
                         Some(cell),
                         Some((table, row)),
@@ -511,6 +588,71 @@ pub fn compute_sections(document: &Document, decisions: &Decisions) -> Vec<Secti
                     .get(&block.block_index)
                     .copied()
                     .unwrap_or(0);
+            }
+        }
+    }
+    if current.words > 0 || current.tables > 0 || current.heading != "(start of document)" {
+        sections.push(current);
+    }
+    sections
+        .into_iter()
+        .filter(|s| s.words > 0 || s.tables > 0)
+        .collect()
+}
+
+/// The section breakdown from a count that already recorded per-block and
+/// per-table totals. The assembly is identical to `compute_sections`; only the
+/// span walk is skipped, so the numbers match by construction.
+pub fn sections_from_detail(document: &Document, detail: &CountDetail) -> Vec<SectionCount> {
+    let mut items: Vec<(u32, u8, bool, usize)> = Vec::new();
+    for (i, b) in document.blocks.iter().enumerate() {
+        items.push((b.block_index, 1, false, i));
+    }
+    for (i, t) in document.tables.iter().enumerate() {
+        items.push((t.block_index, 0, true, i));
+    }
+    items.sort_by_key(|x| (x.0, x.1));
+
+    let mut sections: Vec<SectionCount> = Vec::new();
+    let mut current = SectionCount {
+        heading: "(start of document)".to_string(),
+        words: 0,
+        tables: 0,
+    };
+    for (_, _, is_table, i) in items {
+        if is_table {
+            let table = &document.tables[i];
+            current.words += detail
+                .table_words
+                .get(&table.table_index)
+                .copied()
+                .unwrap_or(0);
+            current.tables += 1;
+        } else {
+            let block = &document.blocks[i];
+            let words = detail
+                .block_words
+                .get(&block.block_index)
+                .copied()
+                .unwrap_or(0);
+            if block.block_type == crate::model::BlockType::Heading {
+                if current.words > 0
+                    || current.tables > 0
+                    || current.heading != "(start of document)"
+                {
+                    sections.push(current);
+                }
+                current = SectionCount {
+                    heading: if block.text().trim().is_empty() {
+                        "(untitled)".to_string()
+                    } else {
+                        block.text().trim().to_string()
+                    },
+                    words,
+                    tables: 0,
+                };
+            } else {
+                current.words += words;
             }
         }
     }

@@ -2,14 +2,17 @@
 //! so the frontend never has to reconcile two models.
 
 use qcaa_core::citations::citation_ranges;
-use qcaa_core::count::{block_decision, compute_sections, effective_span, table_is_excluded};
+use qcaa_core::count::{
+    block_decision, compute_sections_with_ranges, effective_span, table_is_excluded,
+};
 use qcaa_core::model::{
-    CountResult, Decision, DecisionRecord, Decisions, Document, NoteSuggestion, Source, TableAnswer,
+    CountResult, Decision, DecisionRecord, Decisions, Document, NoteSuggestion, SectionCount,
+    Source, TableAnswer,
 };
 use qcaa_core::text::make_spans;
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct SpanView {
     pub id: String,
     pub text: String,
@@ -152,7 +155,7 @@ fn span_view(record: &DecisionRecord, span: &qcaa_core::model::Span) -> SpanView
     }
 }
 
-fn count_view(document: &Document, decisions: &Decisions, result: &CountResult) -> CountView {
+fn count_view(result: &CountResult, sections: &[SectionCount]) -> CountView {
     CountView {
         total: result.total,
         stated_count: result.stated_count,
@@ -161,10 +164,10 @@ fn count_view(document: &Document, decisions: &Decisions, result: &CountResult) 
             .iter()
             .map(|(key, words)| (key.clone(), *words))
             .collect(),
-        sections: compute_sections(document, decisions)
-            .into_iter()
+        sections: sections
+            .iter()
             .map(|section| SectionView {
-                heading: section.heading,
+                heading: section.heading.clone(),
                 words: section.words,
                 tables: section.tables,
             })
@@ -185,52 +188,247 @@ pub fn document_view(
     dirty: bool,
 ) -> DocumentView {
     let ranges = citation_ranges(document);
+    document_view_with_ranges(path, document, decisions, result, dirty, &ranges)
+}
 
+/// `document_view` with citation ranges already computed (once per session).
+pub fn document_view_with_ranges(
+    path: &std::path::Path,
+    document: &Document,
+    decisions: &Decisions,
+    result: &CountResult,
+    dirty: bool,
+    ranges: &std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
+) -> DocumentView {
+    let sections = compute_sections_with_ranges(document, decisions, ranges);
+    build_view(path, document, decisions, result, &sections, dirty, ranges)
+}
+
+/// Build the view from a count that already has per-block totals, so the
+/// section list needs no extra span walk.
+pub fn document_view_from_detail(
+    path: &std::path::Path,
+    document: &Document,
+    decisions: &Decisions,
+    detail: &qcaa_core::count::CountDetail,
+    dirty: bool,
+    ranges: &std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
+) -> DocumentView {
+    let sections = qcaa_core::count::sections_from_detail(document, detail);
+    build_view(
+        path,
+        document,
+        decisions,
+        &detail.result,
+        &sections,
+        dirty,
+        ranges,
+    )
+}
+
+/// Counts for a delta update, using the per-block totals already computed.
+pub fn counts_from_detail(
+    document: &Document,
+    detail: &qcaa_core::count::CountDetail,
+) -> CountView {
+    let sections = qcaa_core::count::sections_from_detail(document, detail);
+    count_view(&detail.result, &sections)
+}
+
+fn block_spans(
+    decisions: &Decisions,
+    ranges: &std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
+    block: &qcaa_core::model::Block,
+    record: &DecisionRecord,
+) -> Vec<SpanView> {
+    // `count_words` decides these two cases once for the whole block, so the
+    // view must too or the colours lie.
+    let flagged = matches!(record.decision, Decision::Flag | Decision::Undecided);
+    let whole_excluded = record.decision == Decision::Exclude
+        && !block.spans.iter().any(|span| {
+            decisions
+                .spans
+                .get(&span.id())
+                .is_some_and(|choice| choice.decision == Decision::Count)
+        });
+    block
+        .spans
+        .iter()
+        .map(|span| {
+            let effective = match decisions.spans.get(&span.id()) {
+                Some(choice) => choice.as_record(),
+                None => {
+                    let resolved = qcaa_core::count::resolve_span(
+                        decisions,
+                        ranges,
+                        span,
+                        Some(block),
+                        Some(record),
+                    );
+                    if (flagged || whole_excluded) && resolved.decision == Decision::Count {
+                        record.clone()
+                    } else {
+                        resolved
+                    }
+                }
+            };
+            span_view(&effective, span)
+        })
+        .collect()
+}
+
+fn table_rows_for(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
+    table: &qcaa_core::model::Table,
+) -> Vec<Vec<CellView>> {
+    let excluded_by_region = table_is_excluded(document, decisions, table);
+    let region_record = DecisionRecord::new(
+        Decision::Exclude,
+        "R-REGION",
+        1.0,
+        format!(
+            "Inherits exclusion from region '{}'",
+            qcaa_core::regions::region_name(table.region)
+        ),
+        Source::Auto,
+    );
+    table
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(row_index, row)| {
+            row.iter()
+                .map(|cell| {
+                    let spans = cell
+                        .spans
+                        .iter()
+                        .map(|span| {
+                            let effective = match decisions.spans.get(&span.id()) {
+                                Some(choice) => choice.as_record(),
+                                None if excluded_by_region => region_record.clone(),
+                                None => effective_span(
+                                    document,
+                                    decisions,
+                                    ranges,
+                                    span,
+                                    Some(cell),
+                                    Some((table, row_index)),
+                                ),
+                            };
+                            span_view(&effective, span)
+                        })
+                        .collect::<Vec<_>>();
+                    CellView {
+                        block_index: cell.block_index,
+                        spans,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn table_words_of(rows: &[Vec<CellView>]) -> u32 {
+    rows.iter()
+        .flatten()
+        .flat_map(|cell| cell.spans.iter())
+        .map(|span| span.words)
+        .sum()
+}
+
+/// What changed in the document for a single-span delta update.
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UpdateTarget {
+    Block {
+        index: u32,
+        words: u32,
+        span_count: u32,
+    },
+    Table {
+        index: usize,
+        words: u32,
+    },
+}
+
+/// Resolve one span and the totals of the block or table that contains it.
+/// This is the delta path for a word click: it builds one span instead of the
+/// whole document view.
+pub fn span_update(
+    document: &Document,
+    decisions: &Decisions,
+    ranges: &std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
+    id: &str,
+) -> Option<(SpanView, UpdateTarget)> {
+    let block_index: u32 = id.split(':').next()?.parse().ok()?;
+    if let Some(block) = document
+        .blocks
+        .iter()
+        .find(|block| block.block_index == block_index)
+    {
+        let record = block_decision(document, decisions, block);
+        let position = block.spans.iter().position(|span| span.id() == id)?;
+        let spans = block_spans(decisions, ranges, block, &record);
+        let words = spans.iter().map(|span| span.words).sum();
+        let span = spans.into_iter().nth(position)?;
+        return Some((
+            span,
+            UpdateTarget::Block {
+                index: block.block_index,
+                words,
+                span_count: block.spans.len() as u32,
+            },
+        ));
+    }
+    for table in &document.tables {
+        let found = table.rows.iter().enumerate().find_map(|(row, cells)| {
+            cells.iter().enumerate().find_map(|(column, cell)| {
+                if cell.block_index != block_index {
+                    return None;
+                }
+                let position = cell.spans.iter().position(|span| span.id() == id)?;
+                Some((row, column, position))
+            })
+        });
+        let Some((row_index, column_index, position)) = found else {
+            continue;
+        };
+        let rows = table_rows_for(document, decisions, ranges, table);
+        let words = table_words_of(&rows);
+        let span = rows
+            .get(row_index)?
+            .get(column_index)?
+            .spans
+            .get(position)?
+            .clone();
+        return Some((
+            span,
+            UpdateTarget::Table {
+                index: table.table_index,
+                words,
+            },
+        ));
+    }
+    None
+}
+
+fn build_view(
+    path: &std::path::Path,
+    document: &Document,
+    decisions: &Decisions,
+    result: &CountResult,
+    sections: &[SectionCount],
+    dirty: bool,
+    ranges: &std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
+) -> DocumentView {
     let blocks: Vec<BlockView> = document
         .blocks
         .iter()
         .map(|block| {
             let record = block_decision(document, decisions, block);
-            // `count_words` decides these two cases once for the whole
-            // block, so the view must too or the colours lie.
-            let flagged = matches!(record.decision, Decision::Flag | Decision::Undecided);
-            // removed block.text();
-            let whole_excluded = record.decision == Decision::Exclude
-                && !block.spans.iter().any(|span| {
-                    decisions
-                        .spans
-                        .get(&span.id())
-                        .is_some_and(|choice| choice.decision == Decision::Count)
-                });
-            let spans: Vec<SpanView> = block
-                .spans
-                .iter()
-                .map(|span| {
-                    let effective = match decisions.spans.get(&span.id()) {
-                        Some(choice) => choice.as_record(),
-                        None => {
-                            let resolved = effective_span(
-                                document,
-                                decisions,
-                                &ranges,
-                                span,
-                                Some(block),
-                                None,
-                            );
-                            // `count_words` drops the whole block whatever the
-                            // span classifiers said, so a span that would
-                            // otherwise count shows the block's reason instead
-                            // of a misleading tick.
-                            if (flagged || whole_excluded) && resolved.decision == Decision::Count {
-                                record.clone()
-                            } else {
-                                resolved
-                            }
-                        }
-                    };
-                    span_view(&effective, span)
-                })
-                .collect();
+            let spans = block_spans(decisions, ranges, block, &record);
             BlockView {
                 index: block.block_index,
                 block_type: block_type_name(block.block_type).to_string(),
@@ -256,58 +454,8 @@ pub fn document_view(
         .iter()
         .map(|table| {
             let answer = qcaa_core::pipeline::table_answer_for(decisions, table);
-            let excluded_by_region = table_is_excluded(document, decisions, table);
-            let region_record = DecisionRecord::new(
-                Decision::Exclude,
-                "R-REGION",
-                1.0,
-                format!(
-                    "Inherits exclusion from region '{}'",
-                    qcaa_core::regions::region_name(table.region)
-                ),
-                Source::Auto,
-            );
-            let rows = table
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(row_index, row)| {
-                    row.iter()
-                        .map(|cell| {
-                            // removed cell.text();
-                            let spans = cell
-                                .spans
-                                .iter()
-                                .map(|span| {
-                                    let effective = match decisions.spans.get(&span.id()) {
-                                        Some(choice) => choice.as_record(),
-                                        None if excluded_by_region => region_record.clone(),
-                                        None => effective_span(
-                                            document,
-                                            decisions,
-                                            &ranges,
-                                            span,
-                                            Some(cell),
-                                            Some((table, row_index)),
-                                        ),
-                                    };
-                                    span_view(&effective, span)
-                                })
-                                .collect::<Vec<_>>();
-                            CellView {
-                                block_index: cell.block_index,
-                                spans,
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>();
-            let words = rows
-                .iter()
-                .flatten()
-                .flat_map(|cell| cell.spans.iter())
-                .map(|span| span.words)
-                .sum();
+            let rows = table_rows_for(document, decisions, ranges, table);
+            let words = table_words_of(&rows);
             TableView {
                 index: table.table_index,
                 region: qcaa_core::regions::region_name(table.region).to_string(),
@@ -374,7 +522,7 @@ pub fn document_view(
         })
         .collect();
 
-    let mut counts = count_view(document, decisions, result);
+    let mut counts = count_view(result, sections);
     let mut sum = 0.0f32;
     let mut seen = 0u32;
     for span in blocks.iter().flat_map(|block| block.spans.iter()).chain(

@@ -4,7 +4,8 @@
 //! `qcaa_core`; this module only holds state, validates commands and turns
 //! the result into a [`DocumentView`].
 
-use crate::view::{document_view, DocumentView};
+use crate::view::{document_view_from_detail, DocumentView};
+use qcaa_core::citations::citation_ranges;
 use qcaa_core::model::{
     ChoiceRecord, Decision, Decisions, Document, ParseOptions, Source, TableAnswer, TableClass,
 };
@@ -20,6 +21,10 @@ pub struct Session {
     pub path: PathBuf,
     pub document: Document,
     pub decisions: Decisions,
+    /// Citation locations, fixed for the life of the session: they depend on
+    /// `document.citations`, which only changes while opening. Rebuilding them
+    /// per edit used to recompile a regex per citation three times per click.
+    pub ranges: std::collections::BTreeMap<u32, Vec<qcaa_core::citations::CitationRange>>,
     pub undo: Vec<Decisions>,
     pub redo: Vec<Decisions>,
     pub dirty: bool,
@@ -43,11 +48,13 @@ impl Session {
         if !stats.loaded || decisions.is_empty() {
             decisions = pipeline::default_decisions(&document);
         }
+        let ranges = citation_ranges(&document);
         Ok((
             Self {
                 path: path.to_path_buf(),
                 document,
                 decisions,
+                ranges,
                 undo: Vec::new(),
                 redo: Vec::new(),
                 dirty: false,
@@ -57,19 +64,30 @@ impl Session {
     }
 
     pub fn view(&self) -> DocumentView {
-        let result = pipeline::apply(&self.document, &self.decisions);
-        document_view(
+        let detail =
+            pipeline::apply_detailed_with_ranges(&self.document, &self.decisions, &self.ranges);
+        document_view_from_detail(
             &self.path,
             &self.document,
             &self.decisions,
-            &result,
+            &detail,
             self.dirty,
+            &self.ranges,
         )
     }
 
     /// Apply an edit and record it for undo. A no-op edit records nothing, so
     /// clicking the decision a span already has does not fill the stack.
     pub fn apply<F>(&mut self, apply_edit: F) -> Result<DocumentView, String>
+    where
+        F: FnOnce(&mut Session) -> Result<(), String>,
+    {
+        self.record(apply_edit)?;
+        Ok(self.view())
+    }
+
+    /// Record an edit for undo and report whether it changed anything.
+    pub fn record<F>(&mut self, apply_edit: F) -> Result<bool, String>
     where
         F: FnOnce(&mut Session) -> Result<(), String>,
     {
@@ -82,8 +100,10 @@ impl Session {
             }
             self.redo.clear();
             self.dirty = true;
+            Ok(true)
+        } else {
+            Ok(false)
         }
-        Ok(self.view())
     }
 
     pub fn undo(&mut self) -> DocumentView {
@@ -105,7 +125,7 @@ impl Session {
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, String> {
-        let result = pipeline::apply(&self.document, &self.decisions);
+        let result = pipeline::apply_with_ranges(&self.document, &self.decisions, &self.ranges);
         let written = save_decisions(
             &self.path,
             &self.document,
@@ -162,19 +182,37 @@ pub fn open_document(
 }
 
 #[tauri::command]
+pub fn close_document(state: State<'_, AppState>) -> Result<(), String> {
+    // Dropping the session frees the parsed document, its decision overlay
+    // and the undo stack; the launch page then costs only the webview.
+    *state.0.lock().map_err(|_| "session lock poisoned")? = None;
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct SpanUpdate {
+    counts: crate::view::CountView,
+    span: crate::view::SpanView,
+    target: crate::view::UpdateTarget,
+    dirty: bool,
+}
+
+#[tauri::command]
 pub fn set_span(
     state: State<'_, AppState>,
     id: String,
     decision: Option<String>,
-) -> Result<DocumentView, String> {
-    edit(&state, |session| {
+) -> Result<SpanUpdate, String> {
+    let mut guard = state.0.lock().map_err(|_| "session lock poisoned")?;
+    let session = guard.as_mut().ok_or("no document is open")?;
+    session.record(|session| {
         match decision {
             None => {
                 session.decisions.spans.remove(&id);
             }
             Some(decision) => {
                 session.decisions.spans.insert(
-                    id,
+                    id.clone(),
                     choice(
                         &decision,
                         "I-USER-OVERRIDE",
@@ -184,6 +222,21 @@ pub fn set_span(
             }
         }
         Ok(())
+    })?;
+    let detail = pipeline::apply_detailed_with_ranges(
+        &session.document,
+        &session.decisions,
+        &session.ranges,
+    );
+    let counts = crate::view::counts_from_detail(&session.document, &detail);
+    let (span, target) =
+        crate::view::span_update(&session.document, &session.decisions, &session.ranges, &id)
+            .ok_or("the changed word is no longer in the document")?;
+    Ok(SpanUpdate {
+        counts,
+        span,
+        target,
+        dirty: session.dirty,
     })
 }
 
@@ -433,7 +486,8 @@ pub fn save_state(state: State<'_, AppState>, path: Option<String>) -> Result<St
 pub fn export_report(state: State<'_, AppState>, path: Option<String>) -> Result<String, String> {
     let guard = state.0.lock().map_err(|_| "session lock poisoned")?;
     let session = guard.as_ref().ok_or("no document is open")?;
-    let result = pipeline::apply(&session.document, &session.decisions);
+    let result =
+        pipeline::apply_with_ranges(&session.document, &session.decisions, &session.ranges);
     let html = qcaa_report::render_html(qcaa_report::Audit {
         document: &session.document,
         decisions: &session.decisions,
@@ -456,7 +510,8 @@ pub fn export_decisions(
 ) -> Result<Vec<String>, String> {
     let guard = state.0.lock().map_err(|_| "session lock poisoned")?;
     let session = guard.as_ref().ok_or("no document is open")?;
-    let result = pipeline::apply(&session.document, &session.decisions);
+    let result =
+        pipeline::apply_with_ranges(&session.document, &session.decisions, &session.ranges);
 
     let base = match path {
         Some(path) => PathBuf::from(path),

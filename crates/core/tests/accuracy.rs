@@ -11,7 +11,10 @@ use qcaa_core::citations::{citation_ranges, find_apa_citations, span_citation};
 use qcaa_core::classify::{
     classify_span, explain_steps, is_chemical_formula, is_equation_token, is_number_unit_token,
 };
-use qcaa_core::count::{compute_sections, count_words, effective_span};
+use qcaa_core::count::{
+    compute_sections, compute_sections_with_ranges, count_words, count_words_detailed,
+    effective_span, sections_from_detail,
+};
 use qcaa_core::model::{
     Block, BlockType, Citation, Decision, DecisionRecord, Decisions, Document, Region, Source,
     SpanType, Table, TableClass,
@@ -421,7 +424,7 @@ fn symbol_beside_a_citation_is_not_a_citation() {
     let ranges = citation_ranges(&document);
     let block = &document.blocks[0];
     let span = block.spans.iter().find(|s| s.text == "=").unwrap();
-    assert!(span_citation(ranges.get(&0).unwrap(), block.text(), span).is_none());
+    assert!(span_citation(ranges.get(&0).unwrap(), span).is_none());
 }
 
 #[test]
@@ -1044,6 +1047,25 @@ fn adjacent_tables_do_not_double_count_statistics() {
     let sections = compute_sections(&document, &decisions);
     let section_words: u32 = sections.iter().map(|s| s.words).sum();
     assert_eq!(section_words, result.total);
+}
+
+#[test]
+fn cached_detail_sections_match_the_full_walk() {
+    let (docx, document) = prepare_body(
+        "sections-detail",
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading 1"/></w:pPr><w:r><w:t>Introduction</w:t></w:r></w:p>
+<w:p><w:r><w:t>Three words here.</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table head</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Table data</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+<w:p><w:pPr><w:pStyle w:val="Heading 1"/></w:pPr><w:r><w:t>Results</w:t></w:r></w:p>
+<w:p><w:r><w:t>Another short line.</w:t></w:r></w:p>"#,
+    );
+    let _keep = docx;
+    let decisions = qcaa_core::pipeline::default_decisions(&document);
+    let ranges = citation_ranges(&document);
+    let detail = count_words_detailed(&document, &decisions, &ranges);
+    let expected = compute_sections_with_ranges(&document, &decisions, &ranges);
+    let actual = sections_from_detail(&document, &detail);
+    assert_eq!(actual, expected, "cached sections must match the full walk");
 }
 
 #[test]

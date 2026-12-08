@@ -25,6 +25,7 @@ const dom = {
   delta: document.getElementById("delta"),
   stated: document.getElementById("stated"),
   captions: document.getElementById("captions"),
+  dataTables: document.getElementById("data-tables"),
   buckets: document.getElementById("buckets"),
   sections: document.getElementById("sections"),
   notes: document.getElementById("notes"),
@@ -79,9 +80,11 @@ function apply(view) {
 async function call(command, args = {}) {
   if (!invoke) return;
   try {
-    const view = await invoke(command, args);
-    if (view) apply(view);
-    return view;
+    const result = await invoke(command, args);
+    // Only state-changing commands return a document view; save and export
+    // return paths, and applying those as a view blanked the window.
+    if (result && typeof result === "object" && result.counts) apply(result);
+    return result;
   } catch (error) {
     console.error(command, error);
     alert(String(error));
@@ -472,6 +475,17 @@ function renderPanel() {
     ? "Captions are counted so the total is a maximum; exclude them for QCAA's visual-element rule"
     : "Count every caption block for a maximum total";
 
+  const dataTables = view.tables.filter(
+    (table) => table.suggestion === "RawData" || table.suggestion === "Calculation",
+  );
+  const dataCounted =
+    dataTables.length > 0 && dataTables.every((table) => table.answer === "count_all");
+  dom.dataTables.hidden = dataTables.length === 0;
+  dom.dataTables.textContent = dataCounted ? "Exclude data tables" : "Count all data tables";
+  dom.dataTables.title = dataCounted
+    ? "Raw and calculation tables are counted so the total is a maximum; exclude them for QCAA's data rule"
+    : "Count every raw and calculation table for a maximum total";
+
   dom.buckets.replaceChildren();
   for (const [key, words] of counts.buckets) {
     const item = el("li");
@@ -682,32 +696,48 @@ dom.theme.addEventListener("change", () => {
 document.getElementById("open").addEventListener("click", openDialog);
 dom.undo.addEventListener("click", () => call("undo"));
 dom.redo.addEventListener("click", () => call("redo"));
-dom.save.addEventListener("click", () => call("save_state", { path: null }));
+
 function toast(message) {
   dom.delta.textContent = message;
   dom.delta.classList.remove("down");
 }
 
-dom.export.addEventListener("click", () => {
-  if (!invoke || !hasDocument()) return;
-  invoke("export_report", { path: null })
-    .then((written) => toast(`report saved: ${String(written).split(/[\\/]/).pop()}`))
-    .catch((error) => alert(String(error)));
+async function saveDocument() {
+  if (!hasDocument()) return;
+  const written = await call("save_state", { path: null });
+  if (!written) return;
+  state.view.dirty = false;
+  renderChrome();
+  toast(`saved: ${String(written).split(/[\\/]/).pop()}`);
+}
+
+dom.save.addEventListener("click", saveDocument);
+
+dom.export.addEventListener("click", async () => {
+  if (!hasDocument()) return;
+  const written = await call("export_report", { path: null });
+  if (written) toast(`report saved: ${String(written).split(/[\\/]/).pop()}`);
 });
-dom.exportLog.addEventListener("click", () => {
-  if (!invoke || !hasDocument()) return;
-  invoke("export_decisions", { path: null })
-    .then((paths) => {
-      const names = (paths || []).map((p) => String(p).split(/[\\/]/).pop()).join(" + ");
-      toast(`log saved: ${names}`);
-    })
-    .catch((error) => alert(String(error)));
+dom.exportLog.addEventListener("click", async () => {
+  if (!hasDocument()) return;
+  const paths = await call("export_decisions", { path: null });
+  if (!paths) return;
+  const names = (paths || []).map((p) => String(p).split(/[\\/]/).pop()).join(" + ");
+  toast(`log saved: ${names}`);
 });
 document.getElementById("suggest").addEventListener("click", () => call("use_suggestions"));
 dom.captions.addEventListener("click", () => {
   const captions = (state.view?.blocks || []).filter((block) => block.caption);
   const allCounted = captions.length > 0 && captions.every((block) => block.decision === "count");
   call("set_captions", { counted: !allCounted });
+});
+dom.dataTables.addEventListener("click", () => {
+  const dataTables = (state.view?.tables || []).filter(
+    (table) => table.suggestion === "RawData" || table.suggestion === "Calculation",
+  );
+  const allCounted =
+    dataTables.length > 0 && dataTables.every((table) => table.answer === "count_all");
+  call("set_data_tables", { counted: !allCounted });
 });
 dom.filter.addEventListener("change", renderDocument);
 
@@ -753,7 +783,7 @@ window.addEventListener("keydown", (event) => {
   if (!event.ctrlKey) return;
   const key = event.key.toLowerCase();
   if (key === "o") { event.preventDefault(); openDialog(); }
-  if (key === "s") { event.preventDefault(); if (hasDocument()) call("save_state", { path: null }); }
+  if (key === "s") { event.preventDefault(); saveDocument(); }
   if (key === "z" && !event.shiftKey) { event.preventDefault(); call("undo"); }
   if ((key === "z" && event.shiftKey) || key === "y") { event.preventDefault(); call("redo"); }
 });

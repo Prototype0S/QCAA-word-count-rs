@@ -114,10 +114,16 @@ Everything below was re-run after the last UI/behaviour changes:
   −33 then reset 428; word click 429, undo 428; scroll position preserved
   (900 → 900); confidence filters/search/collapse work; save, report and log
   all write; picker opens and pastes paths.
-- Captions safety default on Science7: opens 1145 (tables and captions
-  counted), **Exclude captions** gives 1119, **Count all captions** returns
-  1145, and a saved exclusion reopens at 1119. An empty but valid decisions
-  file falls back to 1145, not the bare suggestion total.
+- Safety default on Science7: opens 1145 (all tables and captions counted);
+  **Exclude data tables** gives 1107; both it and **Exclude captions** give the
+  QCAA actual case, 1081. Each button toggles back to the maximum. Saved
+  choices reopen at the same total.
+- Save/Report/Log buttons: `call()` used to apply every command's return as a
+  document view, so Save returned a path and blanked the window. It now applies
+  only results with `counts`; Save reports the filename, clears the dirty mark,
+  and leaves the document on screen. Report and Log report their files.
+- An empty but valid decisions file falls back to 1145, not the bare
+  suggestion total.
 - Collapsing the confidence section is remembered in `localStorage` and closed
   on first run.
 
@@ -150,8 +156,33 @@ Release build: fresh open of the fixture shows 428 — the 425 suggestion total
 plus 3 words in the table the suggestions exclude, because the app now opens
 with every table counted (deviation 9). Opening with the fixture's saved
 decisions shows 453 and equals the CLI restore axis. On Science7 the fresh app
-shows 1145 (tables and captions counted), **Exclude captions** gives 1119, its
-save → reopen preserves that choice, and the section words sum to the total.
+shows 1145 (tables and captions counted), **Exclude data tables** gives 1107,
+both exclusions give 1081, its save → reopen preserves that choice, and the
+section words sum to the total.
+
+## Size and efficiency audit (8 December 2026)
+
+Measured on the release build and NSIS installer:
+
+| Artifact | Size | Notes |
+|---|---:|---|
+| NSIS installer | 2.50 MB | What you send; current-user, LZMA |
+| Portable exe | 10.81 MB | Was 11.33 MB before `strip = "symbols"` |
+| `target/release` | ~1.64 GB | Build cache only, never shipped |
+| `reference/` | 3.5 MB | Python parity oracle, tests only |
+| `fixtures/` | 0.9 MB | Synthetic parity fixtures, tests only |
+
+`strip = "symbols"` in `[profile.release]` removed 0.52 MB with no runtime or
+counting change. No further safe binary win is worth the cost: `opt-level = "s"`
+would trade speed, and `panic = "abort"` changes error behaviour for roughly
+0.2 MB. Tauri/WebView2 accounts for most of the remaining executable; duplicate
+crates shown by `cargo tree --duplicates` all come from Tauri, not this code.
+
+The installer is already near its floor: one language, no bundled WebView2
+runtime (downloaded only when missing), embedded UI. Source size is not a
+runtime cost; `reference/` and tests are not compiled into the app. For disk
+space, `target/` can be cleaned at any time and rebuilt with
+`cargo tauri build --bundles nsis`.
 
 ## Reproducing the Thonny run
 

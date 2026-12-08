@@ -142,11 +142,12 @@ short confirmation appears under the total showing what was written.
 **Tables and captions start counted.** Opening a document counts every table's
 readable words and every caption block, so the first number is the maximum
 (worst-case) total and nothing is silently dropped. Each table head shows
-`count all`, `headers`, `exclude` and `reset`; a single **Exclude captions**
-button under the toolbar removes all caption blocks and turns into **Count all
-captions** when they are excluded. This is the app's default, not the parity
-suggestion: `qcaa-parity` still dumps Python-matching suggestions
-(deviation 9).
+`count all`, `headers`, `exclude` and `reset`. Two bulk buttons under the
+toolbar handle the actual case: **Exclude data tables** drops every table whose
+suggestion is raw data or calculation, and **Exclude captions** drops caption
+blocks. Each flips to **Count all …** when fully excluded. Both together give
+the strict QCAA total. This is the app's default, not the parity suggestion:
+`qcaa-parity` still dumps Python-matching suggestions (deviation 9).
 
 ## Accuracy
 

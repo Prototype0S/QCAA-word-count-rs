@@ -21,3 +21,4 @@ unicode-normalization = "0.1"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+strip = "symbols"

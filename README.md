@@ -17,7 +17,8 @@ the Python reference tool in `reference/`, which remains the parity oracle.
 - Wraps each table in a head with **count all**, **headers**, **exclude** and
   **reset**, so a raw-data or calculation table is one click away from excluded.
 - Opens with tables and captions counted, so the first number is a maximum
-  worst-case total; **Exclude captions** removes them in one click.
+  worst-case total; **Exclude data tables** and **Exclude captions** turn it
+  into the QCAA actual-case total in two clicks.
 - Shows confidence everywhere: a summary meter, a delayed hover card per word,
   and a searchable review list of low-confidence decisions.
 - Exports an HTML report and a JSON/CSV decision log beside the document.
@@ -45,10 +46,11 @@ Two consequences worth knowing:
   bibliographical — the app suggests and the reviewer decides.
 
 Tables and captions default to **counted** in the app, so the opening total is
-the maximum possible; silently dropping content is the worse error. One button
-excludes all captions, each table head excludes that table, and suggestion-mode
-parity with Python still excludes both. The strict suggestion total is the
-smallest of the three.
+the maximum possible; silently dropping content is the worse error. **Exclude
+data tables** drops every raw/calculation table, **Exclude captions** drops the
+caption blocks, and each table head excludes just that table. With both applied
+the total is the strict QCAA actual case; suggestion-mode parity with Python
+still excludes both.
 
 ## Install and run
 
@@ -85,8 +87,9 @@ prerequisites (MSVC build tools, WebView2). `rust-version` is pinned in
 1. **Open .docx**, drag a file onto the window, or paste a path into the path
    bar. The in-app browser starts in Documents; folders first, `.docx` only.
 2. Read the total and the buckets in the summary. Click any word to toggle
-   count/exclude; click a table head to change how its cells are treated, or
-   **Exclude captions** to drop all caption blocks from the maximum total.
+   count/exclude; click a table head to change how its cells are treated,
+   **Exclude data tables** for raw/calculation tables, or **Exclude captions**
+   to drop caption blocks. Both applied gives the QCAA actual-case total.
 3. Hover a word for 1.5 s to see its decision, rule, reason and confidence.
 4. Open **Needs review** to sort, filter or search the scored decisions. Click
    a row to jump to that word.

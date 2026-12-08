@@ -6,7 +6,7 @@
 
 use crate::view::{document_view, DocumentView};
 use qcaa_core::model::{
-    ChoiceRecord, Decision, Decisions, Document, ParseOptions, Source, TableAnswer,
+    ChoiceRecord, Decision, Decisions, Document, ParseOptions, Source, TableAnswer, TableClass,
 };
 use qcaa_core::pipeline;
 use qcaa_core::state::{default_save_path, load_decisions, save_decisions, LoadStats};
@@ -288,6 +288,33 @@ pub fn set_captions(state: State<'_, AppState>, counted: bool) -> Result<Documen
         for index in caption_blocks {
             let record = choice(decision, "R-CAPTION", reason)?;
             session.decisions.blocks.insert(index.to_string(), record);
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn set_data_tables(state: State<'_, AppState>, counted: bool) -> Result<DocumentView, String> {
+    edit(&state, |session| {
+        let answer = if counted {
+            TableAnswer::CountAll
+        } else {
+            TableAnswer::ExcludeAll
+        };
+        let data_tables: Vec<usize> = session
+            .document
+            .tables
+            .iter()
+            .filter(|table| {
+                matches!(
+                    table.suggestion,
+                    TableClass::RawData | TableClass::Calculation
+                )
+            })
+            .map(|table| table.table_index)
+            .collect();
+        for index in data_tables {
+            session.decisions.tables.insert(index.to_string(), answer);
         }
         Ok(())
     })

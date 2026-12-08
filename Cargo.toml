@@ -22,3 +22,8 @@ unicode-normalization = "0.1"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Tests and dev builds keep line numbers for backtraces but skip full variable
+# debug info; the debug target was 4 GB with the default.
+[profile.dev]
+debug = "line-tables-only"

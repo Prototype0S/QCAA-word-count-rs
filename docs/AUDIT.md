@@ -178,6 +178,18 @@ would trade speed, and `panic = "abort"` changes error behaviour for roughly
 0.2 MB. Tauri/WebView2 accounts for most of the remaining executable; duplicate
 crates shown by `cargo tree --duplicates` all come from Tauri, not this code.
 
+Build cache is the only large thing on disk: `target/` reached 7.0 GB after
+debug tests plus release builds. Deleting `target/debug` and the release PDBs
+freed 4.34 GB (now 2.54 GB); `target/` is Git-ignored and never shipped.
+`cargo clean` removes the rest and the next release build takes about five
+minutes. `[profile.dev] debug = "line-tables-only"` keeps future debug caches
+much smaller while retaining file/line backtraces.
+
+Runtime memory on Science7: 431 MB working set / 294 MB private across the app
+and its WebView2 processes. A blank window is 381 MB / 235 MB, so the document
+adds about 50 MB; the rest is WebView2 itself and is not removable without
+replacing the webview.
+
 The installer is already near its floor: one language, no bundled WebView2
 runtime (downloaded only when missing), embedded UI. Source size is not a
 runtime cost; `reference/` and tests are not compiled into the app. For disk

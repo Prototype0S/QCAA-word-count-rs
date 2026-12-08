@@ -82,6 +82,10 @@ Requirements: Rust 1.74 or newer, Tauri CLI v2, and the Tauri Windows
 prerequisites (MSVC build tools, WebView2). `rust-version` is pinned in
 `Cargo.toml`.
 
+Build artefacts live in `target/` (Git-ignored, never shipped) and can grow to
+several GB. `cargo clean` frees it; the next build takes about five minutes.
+The installer and portable exe above are the only files needed afterwards.
+
 ## Using it
 
 1. **Open .docx**, drag a file onto the window, or paste a path into the path

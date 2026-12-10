@@ -118,10 +118,10 @@ Everything below was re-run after the last UI/behaviour changes:
   **Exclude data tables** gives 1107; both it and **Exclude captions** give the
   QCAA actual case, 1081. Each button toggles back to the maximum. Saved
   choices reopen at the same total.
-- Save/Report/Log buttons: `call()` used to apply every command's return as a
+- Save/Report buttons: `call()` used to apply every command's return as a
   document view, so Save returned a path and blanked the window. It now applies
   only results with `counts`; Save reports the filename, clears the dirty mark,
-  and leaves the document on screen. Report and Log report their files.
+  and leaves the document on screen. Report reports its file.
 - An empty but valid decisions file falls back to 1145, not the bare
   suggestion total.
 - Collapsing the confidence section is remembered in `localStorage` and closed

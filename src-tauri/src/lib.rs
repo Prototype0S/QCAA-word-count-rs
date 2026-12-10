@@ -26,7 +26,6 @@ pub fn run() {
             session::redo,
             session::save_state,
             session::export_report,
-            session::export_decisions,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start QCAA Word Count");

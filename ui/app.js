@@ -13,12 +13,19 @@ const el = (tag, className, text) => {
 const state = {
   view: null,
   baseline: 0,
+  /* Word count to preview; null means show the whole document normally. */
+  limit: null,
 };
 
-/* Span id -> span object for the rendered document. Keeping tooltip data here
-   means each word node needs no text/rule/reason attributes of its own, which
-   is most of the DOM cost on a large report. */
-const spanIndex = new Map();
+/* The document is rendered one text run per same-styled group of words, not
+   one node per word. `runIndex` maps a run's text node to its words so a click
+   or hover can still resolve the exact span. `blockRuns` lets a review jump
+   find that span without a per-word map. */
+const runIndex = new Map();
+const blockRuns = new Map();
+const blockRecords = new Map();
+const cellRecords = new Map();
+let hoveredSpanId = null;
 
 const dom = {
   app: document.getElementById("app"),
@@ -36,13 +43,11 @@ const dom = {
   notes: document.getElementById("notes"),
   citations: document.getElementById("citations"),
   notices: document.getElementById("notices"),
-  path: document.getElementById("path"),
   filter: document.getElementById("filter"),
   undo: document.getElementById("undo"),
   redo: document.getElementById("redo"),
   save: document.getElementById("save"),
   export: document.getElementById("export"),
-  exportLog: document.getElementById("export-log"),
   review: document.getElementById("review"),
   reviewSort: document.getElementById("review-sort"),
   reviewFilter: document.getElementById("review-filter"),
@@ -53,9 +58,13 @@ const dom = {
   toolConfFill: document.getElementById("tool-conf-fill"),
   toolConfNote: document.getElementById("tool-conf-note"),
   tip: document.getElementById("span-tip"),
+  limitInput: document.getElementById("limit-input"),
+  limitApply: document.getElementById("limit-apply"),
+  limitClear: document.getElementById("limit-clear"),
+  limitNote: document.getElementById("limit-note"),
 };
 
-const reviewState = { sort: "low", filter: "all", search: "" };
+const reviewState = { sort: "low", filter: "under90", search: "" };
 
 const RECENT_KEY = "qcaa-recent";
 const RECENT_LIMIT = 8;
@@ -162,11 +171,193 @@ function spanClasses(span) {
     .join(" ");
 }
 
-function spanElement(span) {
-  const node = el("span", spanClasses(span), span.text);
-  node.dataset.spanId = span.id;
-  spanIndex.set(span.id, span);
-  return node;
+function styleKey(span, beyond) {
+  return spanClasses(span) + (beyond ? " beyond" : "");
+}
+
+/// Character offsets from Rust are Unicode scalar values; Range and caret
+/// offsets in the webview are UTF-16 code units. Convert as we walk the text.
+function wordOffsets(text, spans) {
+  const words = [];
+  let char = 0;
+  let u16 = 0;
+  const advance = (target) => {
+    while (char < target && u16 < text.length) {
+      const cp = text.codePointAt(u16);
+      u16 += cp > 0xffff ? 2 : 1;
+      char += 1;
+    }
+  };
+  for (const span of spans) {
+    advance(span.char_start);
+    const start = u16;
+    advance(span.char_end);
+    words.push({ span, start, end: u16 });
+  }
+  return words;
+}
+
+/// Consecutive words with the same style become one text run. A 650-paragraph
+/// report drops from ~62k word elements to a few thousand runs.
+function buildRuns(text, spans, cutoff) {
+  if (!spans.length) return [];
+  const groups = [];
+  for (const word of wordOffsets(text, spans)) {
+    const beyond = Boolean(cutoff && cutoff.ends.get(word.span.id) > cutoff.limit);
+    const key = styleKey(word.span, beyond);
+    const marker = Boolean(cutoff && cutoff.markerId === word.span.id);
+    const last = groups[groups.length - 1];
+    if (last && last.key === key && !marker) {
+      last.words.push(word);
+      last.end = word.end;
+    } else {
+      groups.push({ key, marker, words: [word], end: word.end });
+    }
+  }
+  let cursor = 0;
+  for (const group of groups) {
+    group.start = cursor;
+    cursor = group.end;
+  }
+  groups[groups.length - 1].end = text.length;
+  return groups;
+}
+
+function appendRuns(container, owner, text, spans, cutoff = null) {
+  if (!spans.length) {
+    container.textContent = text;
+    return;
+  }
+  const runs = blockRuns.get(owner) || [];
+  blockRuns.set(owner, runs);
+  for (const group of buildRuns(text, spans, cutoff)) {
+    if (group.marker && cutoff) container.append(cutoffMarker(cutoff.limit));
+    const node = el("span", group.key, text.slice(group.start, group.end));
+    container.append(node);
+    if (!node.firstChild) continue;
+    const record = {
+      node: node.firstChild,
+      words: group.words.map((word) => ({
+        span: word.span,
+        start: word.start - group.start,
+        end: word.end - group.start,
+      })),
+    };
+    runIndex.set(record.node, record);
+    runs.push(record);
+  }
+}
+
+/// Cumulative counted words in document order, so the cut-off marker lands on
+/// the exact word where the requested total is reached. `span.words` is already
+/// the counted weight of the span (1 when counted, 0 otherwise).
+function cutoffState(view) {
+  if (state.limit == null) return null;
+  const limit = state.limit;
+  const ends = new Map();
+  let running = 0;
+  let markerId = null;
+  const visit = (span) => {
+    if (span.words) running += span.words;
+    ends.set(span.id, running);
+    if (markerId == null && running >= limit && span.words) markerId = span.id;
+  };
+  for (const block of view.blocks) for (const span of block.spans) visit(span);
+  for (const table of view.tables) {
+    for (const row of table.rows) for (const cell of row) for (const span of cell.spans) visit(span);
+  }
+  return { limit, ends, markerId: running >= limit ? markerId : null, total: running };
+}
+
+function cutoffMarker(limit) {
+  const marker = el("span", "cutoff-marker", `cut-off at ${limit} words — text after this is ignored`);
+  marker.setAttribute("role", "separator");
+  return marker;
+}
+
+/* ---------- hit testing against the text runs ---------- */
+
+function spanAtPoint(event) {
+  const x = event.clientX;
+  const y = event.clientY;
+  let node = null;
+  let offset = 0;
+  const range = document.caretRangeFromPoint?.(x, y);
+  if (range) {
+    node = range.startContainer;
+    offset = range.startOffset;
+  } else {
+    const point = document.caretPositionFromPoint?.(x, y);
+    if (!point) return null;
+    node = point.offsetNode;
+    offset = point.offset;
+  }
+  if (node && node.nodeType !== Node.TEXT_NODE) {
+    const child = node.childNodes[offset];
+    if (child?.nodeType === Node.TEXT_NODE) {
+      node = child;
+      offset = 0;
+    } else if (node.firstChild?.nodeType === Node.TEXT_NODE) {
+      node = node.firstChild;
+      offset = node.length;
+    } else {
+      return null;
+    }
+  }
+  const record = node && runIndex.get(node);
+  if (!record) return null;
+  if (offset >= node.length && offset > 0) offset = node.length - 1;
+  const words = record.words;
+  let low = 0;
+  let high = words.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const word = words[mid];
+    if (offset < word.start) high = mid - 1;
+    else if (offset > word.end) low = mid + 1;
+    else return word.span;
+  }
+  if (!words.length) return null;
+  return (offset < words[0].start ? words[0] : words[words.length - 1]).span;
+}
+
+/// The Range for one span, for review jumps and the hover highlight.
+function rangeForSpan(span) {
+  const blockIndex = Number(String(span.id).split(":")[0]);
+  const runs = blockRuns.get(blockIndex);
+  if (!runs) return null;
+  for (const record of runs) {
+    for (const word of record.words) {
+      if (word.span.id === span.id) {
+        const range = document.createRange();
+        range.setStart(record.node, word.start);
+        range.setEnd(record.node, word.end);
+        return range;
+      }
+    }
+  }
+  return null;
+}
+
+function clearHoverHighlight() {
+  hoveredSpanId = null;
+  if (window.CSS?.highlights) CSS.highlights.delete("w-hover");
+}
+
+function setHoverHighlight(span) {
+  if (!span || !window.CSS?.highlights) return;
+  const range = rangeForSpan(span);
+  if (range) CSS.highlights.set("w-hover", new Highlight(range));
+}
+
+function flashSpan(span) {
+  const range = rangeForSpan(span);
+  if (!range || !window.CSS?.highlights) return;
+  const rect = range.getBoundingClientRect();
+  const box = dom.document.getBoundingClientRect();
+  dom.document.scrollTop += rect.top - box.top - box.height / 2;
+  CSS.highlights.set("w-flash", new Highlight(range));
+  setTimeout(() => CSS.highlights.delete("w-flash"), 1200);
 }
 
 /// A word click returns only the changed span and refreshed counts, so the
@@ -194,16 +385,36 @@ function replaceSpanInView(span) {
   }
 }
 
+function forgetRuns(index) {
+  const old = blockRuns.get(index);
+  if (old) for (const run of old) runIndex.delete(run.node);
+  blockRuns.set(index, []);
+}
+
+function redrawBlock(index) {
+  const record = blockRecords.get(index);
+  if (!record) return;
+  forgetRuns(index);
+  record.text.replaceChildren();
+  appendRuns(record.text, index, record.block.text, record.block.spans, cutoffState(state.view));
+}
+
+function redrawCell(index) {
+  const record = cellRecords.get(index);
+  if (!record) return;
+  forgetRuns(index);
+  record.cell.replaceChildren();
+  appendRuns(record.cell, index, record.block.text, record.block.spans, cutoffState(state.view));
+}
+
 function applySpanUpdate(update) {
   if (!state.view) return;
   const { span, target, counts } = update;
   state.view.counts = counts;
   state.view.dirty = update.dirty;
-  spanIndex.set(span.id, span);
   replaceSpanInView(span);
-
-  const node = dom.document.querySelector(`[data-span-id="${CSS.escape(span.id)}"]`);
-  if (node) node.className = spanClasses(span);
+  clearHoverHighlight();
+  hideTip();
 
   if (target.kind === "block") {
     const block = state.view.blocks.find((item) => item.index === target.index);
@@ -221,70 +432,87 @@ function applySpanUpdate(update) {
 
   renderChrome();
   renderPanel();
+  // A decision changes which spans count, so cut-off positions move with it.
+  if (state.limit != null) {
+    const scroll = dom.document.scrollTop;
+    renderDocument();
+    dom.document.scrollTop = scroll;
+  } else {
+    const owner = Number(String(span.id).split(":")[0]);
+    if (cellRecords.has(owner)) redrawCell(owner);
+    else if (blockRecords.has(owner)) redrawBlock(owner);
+  }
 }
 
 /// One listener set for the whole page beats five listeners per word: a
 /// 38,000-span document drops ~190,000 handlers, which is most of its open
 /// time. `mouseover`/`mouseout` stand in for the non-bubbling enter/leave.
 function bindSpanEvents() {
-  const spanAt = (target) => target?.closest?.("span.w") ?? null;
-
   dom.document.addEventListener("click", (event) => {
-    const node = spanAt(event.target);
-    if (!node) return;
+    const span = spanAtPoint(event);
+    if (!span) return;
     hideTip();
-    const next = node.classList.contains("w-count") ? "exclude" : "count";
-    call("set_span", { id: node.dataset.spanId, decision: next }, { apply: false }).then(
-      (update) => {
-        if (update && update.span) applySpanUpdate(update);
-      },
-    );
+    clearHoverHighlight();
+    const next = span.decision === "count" ? "exclude" : "count";
+    call("set_span", { id: span.id, decision: next }, { apply: false }).then((update) => {
+      if (update && update.span) applySpanUpdate(update);
+    });
   });
 
   dom.document.addEventListener("contextmenu", (event) => {
-    const node = spanAt(event.target);
-    if (!node) return;
+    const span = spanAtPoint(event);
+    if (!span) return;
     event.preventDefault();
     hideTip();
-    if (node.classList.contains("w-manual")) {
-      call("set_span", { id: node.dataset.spanId, decision: null }, { apply: false }).then(
-        (update) => {
-          if (update && update.span) applySpanUpdate(update);
-        },
-      );
+    if (span.manual) {
+      call("set_span", { id: span.id, decision: null }, { apply: false }).then((update) => {
+        if (update && update.span) applySpanUpdate(update);
+      });
     }
   });
 
   dom.document.addEventListener("mouseover", (event) => {
-    const node = spanAt(event.target);
-    if (!node) return;
-    if (event.relatedTarget && node.contains(event.relatedTarget)) return;
-    showTip(node, event);
+    const span = spanAtPoint(event);
+    if (!span) return;
+    if (span.id !== hoveredSpanId) {
+      hoveredSpanId = span.id;
+      setHoverHighlight(span);
+    }
+    showTip(span, event);
   });
 
   dom.document.addEventListener("mousemove", (event) => {
+    const span = spanAtPoint(event);
+    if (span && span.id !== hoveredSpanId) {
+      hoveredSpanId = span.id;
+      setHoverHighlight(span);
+      if (!dom.tip.hidden) fillTip(span);
+    }
     if (dom.tip.hidden) return;
     moveTip(event);
   });
 
   dom.document.addEventListener("mouseout", (event) => {
-    const node = spanAt(event.target);
-    if (!node) return;
-    if (event.relatedTarget && node.contains(event.relatedTarget)) return;
+    if (event.relatedTarget && dom.document.contains(event.relatedTarget)) {
+      const span = spanAtPoint(event);
+      if (span) return;
+    }
+    if (event.relatedTarget && event.relatedTarget.closest?.("span.w")) return;
     hideTip();
+    clearHoverHighlight();
   });
 }
 
-const TIP_DELAY = 1500;
+const TIP_DELAY = 500;
 let tipTimer = null;
 let pointer = { clientX: 0, clientY: 0 };
 
-function showTip(node, event) {
+function showTip(span, event) {
   pointer = { clientX: event.clientX, clientY: event.clientY };
   clearTimeout(tipTimer);
   tipTimer = setTimeout(() => {
     tipTimer = null;
-    fillTip(node);
+    fillTip(span);
     dom.tip.hidden = false;
     dom.tip.classList.remove("visible");
     requestAnimationFrame(() => dom.tip.classList.add("visible"));
@@ -292,8 +520,7 @@ function showTip(node, event) {
   }, TIP_DELAY);
 }
 
-function fillTip(node) {
-  const span = spanIndex.get(node.dataset.spanId);
+function fillTip(span) {
   if (!span) return;
   const percent = span.confidence ?? null;
   dom.tip.querySelector(".tip-word").textContent = `"${span.text}"`;
@@ -341,6 +568,52 @@ function hideTip() {
   dom.tip.classList.remove("visible");
 }
 
+/* ---------- toolbar / control tooltips (500 ms) ---------- */
+
+const uiTip = document.getElementById("ui-tip");
+let uiTipTimer = null;
+let uiTipTarget = null;
+
+function hideUiTip() {
+  clearTimeout(uiTipTimer);
+  uiTipTimer = null;
+  uiTipTarget = null;
+  uiTip.hidden = true;
+  uiTip.classList.remove("visible");
+}
+
+function showUiTip(node) {
+  uiTip.textContent = node.dataset.tip;
+  uiTip.hidden = false;
+  const rect = node.getBoundingClientRect();
+  const width = uiTip.offsetWidth;
+  const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 8));
+  uiTip.style.left = `${left}px`;
+  uiTip.style.top = `${rect.bottom + 8}px`;
+  requestAnimationFrame(() => uiTip.classList.add("visible"));
+}
+
+document.addEventListener("mouseover", (event) => {
+  const node = event.target.closest?.("[data-tip]");
+  if (!node || node.matches(":disabled") || node === uiTipTarget) return;
+  clearTimeout(uiTipTimer);
+  uiTipTarget = node;
+  uiTipTimer = setTimeout(() => {
+    uiTipTimer = null;
+    if (uiTipTarget === node) showUiTip(node);
+  }, TIP_DELAY);
+});
+
+document.addEventListener("mouseout", (event) => {
+  const node = event.target.closest?.("[data-tip]");
+  if (!node || node !== uiTipTarget) return;
+  if (event.relatedTarget && node.contains(event.relatedTarget)) return;
+  hideUiTip();
+});
+window.addEventListener("blur", hideUiTip);
+window.addEventListener("scroll", hideUiTip, true);
+document.addEventListener("click", hideUiTip, true);
+
 function miniButton(label, title, handler) {
   const button = el("button", "mini", label);
   button.title = title;
@@ -348,7 +621,7 @@ function miniButton(label, title, handler) {
   return button;
 }
 
-function blockElement(block) {
+function blockElement(block, cutoff = null) {
   const card = el("div", `block bt-${block.block_type} ${block.decision}`);
   if (block.manual) card.classList.add("manual");
   if (block.level) card.classList.add(`level-${block.level}`);
@@ -384,7 +657,8 @@ function blockElement(block) {
 
   const tag = block.block_type === "heading" ? (block.level === 1 ? "h2" : "h3") : "p";
   const text = el(tag, "text");
-  for (const span of block.spans) text.append(spanElement(span));
+  appendRuns(text, block.index, block.text, block.spans, cutoff);
+  blockRecords.set(block.index, { block, text });
 
   card.append(head, text);
   return card;
@@ -408,7 +682,7 @@ function regionDivider(region) {
   return divider;
 }
 
-function tableElement(table) {
+function tableElement(table, cutoff = null) {
   const card = el("div", "table-card");
   card.dataset.decision = table.answer === "exclude_all" ? "exclude" : "count";
   card.dataset.tableIndex = table.index;
@@ -432,7 +706,8 @@ function tableElement(table) {
     const tr = el("tr");
     for (const cell of row) {
       const td = el("td");
-      for (const span of cell.spans) td.append(spanElement(span), document.createTextNode(" "));
+      appendRuns(td, cell.block_index, cell.text, cell.spans, cutoff);
+      cellRecords.set(cell.block_index, { block: cell, cell: td });
       tr.append(td);
     }
     grid.append(tr);
@@ -523,7 +798,7 @@ function renderHome() {
   drop.append(el("div", "drop-inner", "Drop a .docx anywhere in this window"));
   home.append(drop);
 
-  const downloads = el("section", "home-section");
+  const downloads = el("section", "home-section downloads");
   downloads.append(el("h2", "", "Downloads"));
   const downloadsList = el("div", "home-list");
   downloadsList.append(el("p", "home-empty", "Loading Downloads…"));
@@ -532,7 +807,7 @@ function renderHome() {
 
   const recents = readRecent();
   if (recents.length > 0) {
-    const recent = el("section", "home-section");
+    const recent = el("section", "home-section recent");
     recent.append(el("h2", "", "Recent files"));
     const list = el("ul", "recent-list");
     for (const entry of recents) {
@@ -642,13 +917,18 @@ async function openRecent(path) {
 
 function renderDocument() {
   const view = state.view;
-  spanIndex.clear();
+  runIndex.clear();
+  blockRuns.clear();
+  blockRecords.clear();
+  cellRecords.clear();
+  clearHoverHighlight();
   dom.document.replaceChildren();
   if (!view) {
     renderHome();
     return;
   }
 
+  const cutoff = cutoffState(view);
   const page = el("div", "page");
   let region = null;
   for (const block of view.blocks) {
@@ -657,7 +937,7 @@ function renderDocument() {
       page.append(regionDivider(block.region));
       region = block.region;
     }
-    page.append(blockElement(block));
+    page.append(blockElement(block, cutoff));
   }
   for (const table of view.tables) {
     const spans = table.rows.flat().flatMap((cell) => cell.spans);
@@ -666,7 +946,7 @@ function renderDocument() {
       page.append(regionDivider(table.region));
       region = table.region;
     }
-    page.append(tableElement(table));
+    page.append(tableElement(table, cutoff));
   }
   dom.document.append(page);
 }
@@ -706,24 +986,36 @@ function renderReview(view) {
     const meta = el("span", "meta");
     meta.append(meter(span.confidence), percentLabel(span.confidence));
     item.append(word, meta);
-    item.addEventListener("click", () => {
-      const node = dom.document.querySelector(`[data-span-id="${CSS.escape(span.id)}"]`);
-      if (!node) return;
-      node.scrollIntoView({ block: "center", behavior: "smooth" });
-      node.classList.add("flash");
-      setTimeout(() => node.classList.remove("flash"), 1200);
-    });
+    item.addEventListener("click", () => flashSpan(span));
     dom.review.append(item);
   }
 
   if (ranked.length === 0) {
-    dom.review.append(el("li", "review-empty", "No decisions match this filter."));
+    const relaxed =
+      threshold == null
+        ? "No decisions match this filter."
+        : `No decisions below ${Math.round(threshold * 100)}% — everything is at least that confident.`;
+    dom.review.append(el("li", "review-empty", relaxed));
   }
   dom.reviewCount.textContent =
     ranked.length === 0
       ? ""
       : `${ranked.length} decision${ranked.length === 1 ? "" : "s"}` +
         (ranked.length > shown.length ? ` · first ${shown.length} shown` : "");
+}
+
+function renderLimitNote() {
+  const total = state.view?.counts.total ?? 0;
+  const active = state.limit != null;
+  dom.limitClear.hidden = !active;
+  if (!active) {
+    dom.limitNote.textContent = "Type a word count to preview where counting stops.";
+    return;
+  }
+  dom.limitNote.textContent =
+    state.limit > total
+      ? `This document counts ${total} words, so ${state.limit} is past the end.`
+      : `Showing the first ${state.limit} words; everything after the dashed marker is ignored.`;
 }
 
 function renderPanel() {
@@ -733,6 +1025,7 @@ function renderPanel() {
     return;
   }
   dom.panel.hidden = false;
+  renderLimitNote();
 
   const { counts } = view;
   dom.total.textContent = counts.total;
@@ -744,6 +1037,7 @@ function renderPanel() {
   const confidence = counts.confidence ?? 1;
   const confClass = confidenceClass(confidence) || "low";
   dom.toolConf.hidden = !view;
+  dom.toolConf.dataset.level = confClass;
   dom.toolConfPct.textContent = `${Math.round(confidence * 100)}% (${confClass})`;
   dom.toolConfPct.className = `conf-pct ${confClass}`;
   dom.toolConfFill.className = `conf-fill conf-${confClass}`;
@@ -763,7 +1057,8 @@ function renderPanel() {
   const captionsCounted = captions.length > 0 && captions.every((block) => block.decision === "count");
   dom.captions.hidden = captions.length === 0;
   dom.captions.textContent = captionsCounted ? "Exclude captions" : "Count all captions";
-  dom.captions.title = captionsCounted
+  // `data-tip` only: a native `title` would show a second, slower tooltip.
+  dom.captions.dataset.tip = captionsCounted
     ? "Captions are counted so the total is a maximum; exclude them for QCAA's visual-element rule"
     : "Count every caption block for a maximum total";
 
@@ -774,21 +1069,28 @@ function renderPanel() {
     dataTables.length > 0 && dataTables.every((table) => table.answer === "count_all");
   dom.dataTables.hidden = dataTables.length === 0;
   dom.dataTables.textContent = dataCounted ? "Exclude data tables" : "Count all data tables";
-  dom.dataTables.title = dataCounted
+  dom.dataTables.dataset.tip = dataCounted
     ? "Raw and calculation tables are counted so the total is a maximum; exclude them for QCAA's data rule"
     : "Count every raw and calculation table for a maximum total";
 
   dom.buckets.replaceChildren();
   for (const [key, words] of counts.buckets) {
     const item = el("li");
-    item.append(el("span", "key", key), el("span", "n", String(words)));
+    const tone = key.startsWith("excluded")
+      ? "bad"
+      : key.startsWith("flagged")
+        ? "warn"
+        : key.startsWith("table")
+          ? "info"
+          : "ok";
+    item.append(el("span", "key", key), el("span", `n n-${tone}`, String(words)));
     dom.buckets.append(item);
   }
 
   dom.sections.replaceChildren();
   for (const section of counts.sections) {
     const item = el("li");
-    item.append(el("span", "key", section.heading), el("span", "n", String(section.words)));
+    item.append(el("span", "key", section.heading), el("span", "n n-info", String(section.words)));
     dom.sections.append(item);
   }
 
@@ -825,8 +1127,6 @@ function renderPanel() {
   dom.notices.replaceChildren();
   document.getElementById("notices-section").hidden = view.notices.length === 0;
   for (const notice of view.notices) dom.notices.append(el("li", "", notice));
-
-  dom.path.textContent = view.path;
 }
 
 function renderChrome() {
@@ -838,7 +1138,6 @@ function renderChrome() {
   dom.redo.disabled = !view;
   dom.save.disabled = !view;
   dom.export.disabled = !view;
-  dom.exportLog.disabled = !view;
 }
 
 function render() {
@@ -862,6 +1161,8 @@ async function requestHome() {
   await call("close_document");
   state.view = null;
   state.baseline = 0;
+  state.limit = null;
+  dom.limitInput.value = "";
   hideTip();
   render();
 }
@@ -876,6 +1177,8 @@ async function openPath(path) {
     rememberFile(view.path || path);
     state.view = view;
     state.baseline = view.counts.total;
+    state.limit = null;
+    dom.limitInput.value = "";
     render();
     dom.document.classList.remove("fresh");
     void dom.document.offsetWidth;
@@ -887,19 +1190,35 @@ async function openPath(path) {
 
 /* ---------- theme ---------- */
 
-dom.theme.value = document.documentElement.dataset.theme || "light";
-dom.theme.addEventListener("change", () => {
-  document.documentElement.dataset.theme = dom.theme.value;
-  try {
-    localStorage.setItem("qcaa-theme", dom.theme.value);
-  } catch (error) {
-    /* a locked-down webview can refuse storage; the theme still applies */
+function applyTheme(name) {
+  const root = document.documentElement;
+  const commit = () => {
+    root.dataset.theme = name;
+    dom.theme.value = name;
+    try {
+      localStorage.setItem("qcaa-theme", name);
+    } catch (error) {
+      /* a locked-down webview can refuse storage; the theme still applies */
+    }
+  };
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!document.startViewTransition || reduce) {
+    commit();
+    return;
   }
-});
+  // A circular colour fill from the theme picker. Supported by WebView2's
+  // Chromium; the fallback above keeps older runtimes instant.
+  const rect = dom.theme.getBoundingClientRect();
+  root.style.setProperty("--theme-x", `${Math.round(rect.left + rect.width / 2)}px`);
+  root.style.setProperty("--theme-y", `${Math.round(rect.top + rect.height / 2)}px`);
+  document.startViewTransition(commit);
+}
+
+dom.theme.value = document.documentElement.dataset.theme || "light";
+dom.theme.addEventListener("change", () => applyTheme(dom.theme.value));
 
 /* ---------- wiring ---------- */
 
-document.getElementById("open").addEventListener("click", requestHome);
 document.getElementById("home").addEventListener("click", requestHome);
 dom.undo.addEventListener("click", () => call("undo"));
 dom.redo.addEventListener("click", () => call("redo"));
@@ -915,7 +1234,7 @@ async function saveDocument() {
   if (!written) return;
   state.view.dirty = false;
   renderChrome();
-  toast(`saved: ${String(written).split(/[\\/]/).pop()}`);
+  toast(`saved: ${String(written).split(/[\\/]/).pop()} — reopens with these decisions`);
 }
 
 dom.save.addEventListener("click", saveDocument);
@@ -924,13 +1243,6 @@ dom.export.addEventListener("click", async () => {
   if (!hasDocument()) return;
   const written = await call("export_report", { path: null });
   if (written) toast(`report saved: ${String(written).split(/[\\/]/).pop()}`);
-});
-dom.exportLog.addEventListener("click", async () => {
-  if (!hasDocument()) return;
-  const paths = await call("export_decisions", { path: null });
-  if (!paths) return;
-  const names = (paths || []).map((p) => String(p).split(/[\\/]/).pop()).join(" + ");
-  toast(`log saved: ${names}`);
 });
 document.getElementById("suggest").addEventListener("click", () => call("use_suggestions"));
 dom.captions.addEventListener("click", () => {
@@ -947,6 +1259,29 @@ dom.dataTables.addEventListener("click", () => {
   call("set_data_tables", { counted: !allCounted });
 });
 dom.filter.addEventListener("change", renderDocument);
+
+function applyLimit() {
+  if (!hasDocument()) return;
+  const value = Number.parseInt(dom.limitInput.value, 10);
+  state.limit = Number.isFinite(value) && value > 0 ? value : null;
+  renderDocument();
+  renderLimitNote();
+  // Jump to the cut-off so the user sees the answer instead of scrolling for it.
+  dom.document.querySelector(".cutoff-marker")?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+function clearLimit() {
+  state.limit = null;
+  dom.limitInput.value = "";
+  renderDocument();
+  renderLimitNote();
+}
+
+dom.limitApply.addEventListener("click", applyLimit);
+dom.limitClear.addEventListener("click", clearLimit);
+dom.limitInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") applyLimit();
+});
 
 function updateReviewState() {
   reviewState.sort = dom.reviewSort.value;

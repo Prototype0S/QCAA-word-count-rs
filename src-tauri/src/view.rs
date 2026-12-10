@@ -16,6 +16,11 @@ use serde::Serialize;
 pub struct SpanView {
     pub id: String,
     pub text: String,
+    /// Character offsets into the block/cell text. The window renders whole
+    /// blocks as text and maps a click back to the word, so it needs the
+    /// offsets rather than one DOM node per word.
+    pub char_start: u32,
+    pub char_end: u32,
     pub decision: String,
     pub rule: Option<String>,
     pub reason: Option<String>,
@@ -28,6 +33,7 @@ pub struct SpanView {
 #[derive(Serialize)]
 pub struct BlockView {
     pub index: u32,
+    pub text: String,
     pub block_type: String,
     pub level: Option<u32>,
     pub region: String,
@@ -44,6 +50,7 @@ pub struct BlockView {
 #[derive(Serialize)]
 pub struct CellView {
     pub block_index: u32,
+    pub text: String,
     pub spans: Vec<SpanView>,
 }
 
@@ -145,6 +152,8 @@ fn span_view(record: &DecisionRecord, span: &qcaa_core::model::Span) -> SpanView
     SpanView {
         id: span.id(),
         text: span.text.clone(),
+        char_start: span.char_start,
+        char_end: span.char_end,
         decision: decision_name(record.decision).to_string(),
         rule: record.rule_id.clone(),
         reason: record.reason.clone(),
@@ -322,6 +331,7 @@ fn table_rows_for(
                         .collect::<Vec<_>>();
                     CellView {
                         block_index: cell.block_index,
+                        text: cell.raw_text.clone(),
                         spans,
                     }
                 })
@@ -431,6 +441,7 @@ fn build_view(
             let spans = block_spans(decisions, ranges, block, &record);
             BlockView {
                 index: block.block_index,
+                text: block.raw_text.clone(),
                 block_type: block_type_name(block.block_type).to_string(),
                 level: qcaa_core::ingest::heading_level_from_style(block.style_name.as_deref()),
                 region: qcaa_core::regions::region_name(block.region).to_string(),

@@ -13,19 +13,17 @@
     <div class="brand">QCAA<span>word count</span></div>
     <div class="doc-title" id="doc-title">No document open</div>
     <div class="actions">
-      <select id="theme" title="Theme" aria-label="Theme">
+      <select id="theme" data-tip="Change the colour theme" aria-label="Theme">
         <option value="light">Light</option>
         <option value="emerald">Midnight Emerald</option>
         <option value="ice">Arctic Ice</option>
         <option value="sapphire">Royal Sapphire</option>
       </select>
-      <button id="home" title="Go back to the start page to open another document">Home</button>
-      <button id="open" class="primary">Open .docx</button>
-      <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
-      <button id="redo" title="Redo (Ctrl+Shift+Z)" disabled>Redo</button>
-      <button id="save" title="Save decisions (Ctrl+S)" disabled>Save</button>
-      <button id="export" title="Export HTML report" disabled>Report</button>
-      <button id="export-log" title="Export decision log (JSON or CSV)" disabled>Log</button>
+      <button id="home" class="home-button" data-tip="Return to the home menu (Ctrl+O)">Home</button>
+      <button id="undo" data-tip="Undo the last word decision (Ctrl+Z)" disabled>Undo</button>
+      <button id="redo" data-tip="Redo the last undone decision (Ctrl+Shift+Z)" disabled>Redo</button>
+      <button id="save" data-tip="Save decisions to this document's JSON so they reopen next time (Ctrl+S)" disabled>Save</button>
+      <button id="export" data-tip="Write an HTML report beside the document" disabled>Report</button>
     </div>
   </header>
 
@@ -33,13 +31,15 @@
     <section class="document" id="document"></section>
 
     <aside class="panel" id="panel" hidden>
-      <div class="score">
-        <div class="score-num" id="total">0</div>
-        <div class="score-label">words counted</div>
+      <div class="score-card">
+        <div class="score-main">
+          <div class="score-num" id="total">0</div>
+          <div class="score-label">words counted</div>
+        </div>
         <div class="score-delta" id="delta"></div>
         <div class="tool-conf" id="tool-conf" hidden>
           <div class="tool-conf-head">
-            <span>Tool confidence</span>
+            <span>Confidence</span>
             <span id="tool-conf-pct" class="conf-pct"></span>
           </div>
           <div class="conf-meter wide">
@@ -50,29 +50,42 @@
       </div>
       <div class="stated" id="stated" hidden></div>
 
-      <div class="toolbar">
-        <button id="suggest" class="wide">Reset to defaults</button>
-        <button id="data-tables" class="wide" hidden>Exclude data tables</button>
-        <button id="captions" class="wide" hidden>Exclude captions</button>
-        <select id="filter" title="Filter blocks">
-          <option value="all">All blocks</option>
-          <option value="excluded">Excluded only</option>
-          <option value="counted">Counted only</option>
-          <option value="flagged">Flagged only</option>
-          <option value="lowconf">Needs review</option>
-        </select>
+      <div class="quick">
+        <div class="quick-row">
+          <button id="data-tables" class="quick-btn" hidden>Exclude data tables</button>
+          <button id="captions" class="quick-btn" hidden>Exclude captions</button>
+        </div>
+        <div class="quick-row">
+          <select id="filter" data-tip="Show only counted, excluded or uncertain blocks" aria-label="Filter blocks">
+            <option value="all">All blocks</option>
+            <option value="excluded">Excluded only</option>
+            <option value="counted">Counted only</option>
+            <option value="flagged">Flagged only</option>
+            <option value="lowconf">Needs review</option>
+          </select>
+          <button id="suggest" class="quiet" data-tip="Reset every decision to the app defaults">Reset</button>
+        </div>
+        <div class="limit-preview">
+          <label class="limit-label" for="limit-input">Cut-off preview</label>
+          <div class="limit-controls">
+            <input id="limit-input" type="number" min="1" step="1" inputmode="numeric" placeholder="e.g. 1800" aria-label="Word count to preview" data-tip="Type a word count to see where the text stops being counted">
+            <button id="limit-apply" class="quiet" data-tip="Grey out everything after this word count">Show</button>
+            <button id="limit-clear" class="quiet" data-tip="Clear the cut-off preview" hidden>Clear</button>
+          </div>
+          <div class="limit-note" id="limit-note">Type a word count to preview where counting stops.</div>
+        </div>
       </div>
 
       <ul class="legend" id="legend" aria-label="Word colours">
         <li class="l-count"><span class="swatch"></span>counted</li>
         <li class="l-cite"><span class="swatch"></span>citation</li>
-        <li class="l-flag"><span class="swatch"></span>needs review</li>
-        <li class="l-region"><span class="swatch"></span>excluded by region</li>
+        <li class="l-flag"><span class="swatch"></span>review</li>
+        <li class="l-region"><span class="swatch"></span>region</li>
       </ul>
 
       <div class="section" id="review-section" hidden>
         <button class="section-toggle" id="review-toggle" aria-expanded="true" aria-controls="review-body">
-          <span>Confidence review</span>
+          <span id="review-label">Confidence review</span>
           <span class="chevron" aria-hidden="true"></span>
         </button>
         <div id="review-body">
@@ -83,7 +96,7 @@
             </select>
             <select id="review-filter" aria-label="Filter by confidence">
               <option value="all">All decisions</option>
-              <option value="under90">Below 90%</option>
+              <option value="under90" selected>Below 90%</option>
               <option value="under70">Below 70%</option>
             </select>
             <input id="review-search" type="search" spellcheck="false" placeholder="Search word or rule" aria-label="Search decisions">
@@ -98,27 +111,25 @@
         <ul class="buckets" id="buckets"></ul>
       </div>
 
-      <div class="section" id="sections-section">
-        <h2>By section</h2>
+      <details class="section collapsible" id="sections-section">
+        <summary>By section</summary>
         <ul class="buckets" id="sections"></ul>
-      </div>
+      </details>
 
-      <div class="section" id="notes-section" hidden>
-        <h2>Footnotes</h2>
+      <details class="section collapsible" id="notes-section" hidden>
+        <summary>Footnotes</summary>
         <ul class="items" id="notes"></ul>
-      </div>
+      </details>
 
-      <div class="section" id="citations-section" hidden>
-        <h2>Citations</h2>
+      <details class="section collapsible" id="citations-section" hidden>
+        <summary>Citations</summary>
         <ul class="items" id="citations"></ul>
-      </div>
+      </details>
 
-      <div class="section" id="notices-section" hidden>
-        <h2>Notices</h2>
+      <details class="section collapsible" id="notices-section" hidden>
+        <summary>Notices</summary>
         <ul class="notices" id="notices"></ul>
-      </div>
-
-      <div class="foot" id="path"></div>
+      </details>
     </aside>
   </main>
 </div>
@@ -129,6 +140,7 @@
   <div class="tip-row"><span class="tip-key">Reason</span><span class="tip-reason"></span></div>
   <div class="tip-conf"><span class="tip-key">Confidence</span><span class="tip-meter"></span><span class="tip-pct"></span></div>
 </div>
+<div id="ui-tip" class="ui-tip" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

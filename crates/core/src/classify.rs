@@ -285,11 +285,11 @@ fn strip_trailing_punct(tok: &str) -> &str {
     tok.trim_end_matches(|c| TRAILING_PUNCT.contains(c))
 }
 
-fn normalise_for_match(tok: &str) -> String {
+fn normalise_for_match(tok: &str) -> std::borrow::Cow<'_, str> {
     if normalise_chars_re().is_match(tok) {
-        tok.nfkc().collect()
+        std::borrow::Cow::Owned(tok.nfkc().collect())
     } else {
-        tok.to_string()
+        std::borrow::Cow::Borrowed(tok)
     }
 }
 
@@ -323,7 +323,7 @@ pub fn classify_span(
     });
     let stripped = strip_trailing_punct(tok);
     let match_tok = normalise_for_match(if stripped.is_empty() { tok } else { stripped });
-    let m = match_tok.as_str();
+    let m: &str = &match_tok;
     // Brackets and quotes around a value are punctuation, not maths:
     // "(26°C)," is a measurement, not an equation. Only unwrap when what is
     // inside is actually a measurement or a superscript unit, so stray

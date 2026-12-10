@@ -2444,7 +2444,6 @@ name = "qcaa-desktop"
 version = "0.1.0"
 dependencies = [
  "qcaa-core",
- "qcaa-export",
  "qcaa-report",
  "serde",
  "serde_json",

@@ -21,9 +21,10 @@ the Python reference tool in `reference/`, which remains the parity oracle.
   into the QCAA actual-case total in two clicks.
 - Shows confidence everywhere: a summary meter, a delayed hover card per word,
   and a searchable review list of low-confidence decisions.
-- Exports an HTML report and a JSON/CSV decision log beside the document.
+- Exports an HTML report beside the document, and **Save** writes the decisions
+  JSON that reopens with the document next time.
 - No autosave, by design. Nothing is written next to your document unless you
-  press Save, Report or Log.
+  press Save or Report.
 
 ## Counting rules
 
@@ -88,20 +89,24 @@ The installer and portable exe above are the only files needed afterwards.
 
 ## Using it
 
-1. **Open .docx** returns to the start page. It lists every `.docx` waiting in
-   your Downloads folder (newest first, with size and time) and up to eight
-   recent files; click one to open it. **Browse other folders** takes a pasted
-   folder or `.docx` path and lists folders first, `.docx` only. Drag a file
-   onto the window at any time.
+1. **Home** (or `Ctrl+O`) returns to the start page. It lists every `.docx`
+   waiting in your Downloads folder (newest first, with size and time) and up
+   to eight recent files; click one to open it. **Browse other folders** takes
+   a pasted folder or `.docx` path and lists folders first, `.docx` only. Drag
+   a file onto the window at any time.
 2. Read the total and the buckets in the summary. Click any word to toggle
    count/exclude; click a table head to change how its cells are treated,
    **Exclude data tables** for raw/calculation tables, or **Exclude captions**
    to drop caption blocks. Both applied gives the QCAA actual-case total.
-3. Hover a word for 1.5 s to see its decision, rule, reason and confidence.
-4. Open **Needs review** to sort, filter or search the scored decisions. Click
-   a row to jump to that word.
-5. **Save** writes `<name>_qcaa_decisions.json` beside the document. **Report**
-   writes a standalone HTML report; **Log** writes JSON and CSV exports.
+3. Hover a word for 0.5 s to see its decision, rule, reason and confidence.
+4. Type a word count in **Cut-off preview** to see where counting stops: a
+   dashed marker shows the cut-off and everything after it is greyed out.
+   **Clear** returns to the normal view.
+5. Open **Confidence review** to sort, filter or search the scored decisions.
+   Click a row to jump to that word.
+6. **Save** writes `<name>_qcaa_decisions.json` beside the document; opening
+   the document again restores those decisions. **Report** writes a standalone
+   HTML report.
 
 Shortcuts: `Ctrl+O` start page, `Ctrl+S` save, `Ctrl+Z` undo,
 `Ctrl+Shift+Z`/`Ctrl+Y` redo.

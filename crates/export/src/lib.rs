@@ -226,7 +226,7 @@ fn block_out<'a>(
                 },
                 decision: decision_name(effective.decision),
                 rule: effective.rule_id,
-                reason: effective.reason,
+                reason: effective.reason.map(|reason| reason.into_owned()),
                 tags,
             }
         })
@@ -387,7 +387,7 @@ pub fn decisions_csv(document: &Document, decisions: &Decisions, result: &CountR
                     span_type_name(span.span_type).to_string(),
                     decision_name(effective.decision).to_string(),
                     effective.rule_id.unwrap_or_default(),
-                    effective.reason.unwrap_or_default(),
+                    effective.reason.unwrap_or_default().into_owned(),
                 ],
             );
         }

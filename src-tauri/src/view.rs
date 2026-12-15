@@ -11,6 +11,7 @@ use qcaa_core::model::{
 };
 use qcaa_core::text::make_spans;
 use serde::Serialize;
+use std::borrow::Cow;
 
 #[derive(Serialize, Clone)]
 pub struct SpanView {
@@ -21,10 +22,10 @@ pub struct SpanView {
     /// offsets rather than one DOM node per word.
     pub char_start: u32,
     pub char_end: u32,
-    pub decision: String,
+    pub decision: &'static str,
     pub rule: Option<String>,
-    pub reason: Option<String>,
-    pub source: String,
+    pub reason: Option<Cow<'static, str>>,
+    pub source: &'static str,
     pub confidence: Option<f32>,
     pub manual: bool,
     pub words: u32,
@@ -34,12 +35,12 @@ pub struct SpanView {
 pub struct BlockView {
     pub index: u32,
     pub text: String,
-    pub block_type: String,
+    pub block_type: &'static str,
     pub level: Option<u32>,
-    pub region: String,
-    pub decision: String,
+    pub region: &'static str,
+    pub decision: &'static str,
     pub rule: Option<String>,
-    pub reason: Option<String>,
+    pub reason: Option<Cow<'static, str>>,
     pub manual: bool,
     pub caption: bool,
     pub words: u32,
@@ -57,10 +58,10 @@ pub struct CellView {
 #[derive(Serialize)]
 pub struct TableView {
     pub index: usize,
-    pub region: String,
-    pub suggestion: String,
+    pub region: &'static str,
+    pub suggestion: &'static str,
     pub confidence: f32,
-    pub answer: String,
+    pub answer: &'static str,
     pub words: u32,
     pub rows: Vec<Vec<CellView>>,
 }
@@ -69,9 +70,9 @@ pub struct TableView {
 pub struct NoteView {
     pub uid: String,
     pub text: String,
-    pub suggestion: String,
+    pub suggestion: &'static str,
     pub confidence: f32,
-    pub decision: String,
+    pub decision: &'static str,
     pub words: u32,
     pub manual: bool,
 }
@@ -148,16 +149,34 @@ fn source_name(source: qcaa_core::model::Source) -> &'static str {
     }
 }
 
+fn table_suggestion_name(suggestion: qcaa_core::model::TableClass) -> &'static str {
+    use qcaa_core::model::TableClass;
+    match suggestion {
+        TableClass::Information => "Information",
+        TableClass::Calculation => "Calculation",
+        TableClass::RawData => "RawData",
+        TableClass::Ambiguous => "Ambiguous",
+    }
+}
+
+fn note_suggestion_name(suggestion: NoteSuggestion) -> &'static str {
+    match suggestion {
+        NoteSuggestion::Bibliographic => "Bibliographic",
+        NoteSuggestion::Commentary => "Commentary",
+        NoteSuggestion::Ambiguous => "Ambiguous",
+    }
+}
+
 fn span_view(record: &DecisionRecord, span: &qcaa_core::model::Span) -> SpanView {
     SpanView {
         id: span.id(),
         text: span.text.clone(),
         char_start: span.char_start,
         char_end: span.char_end,
-        decision: decision_name(record.decision).to_string(),
+        decision: decision_name(record.decision),
         rule: record.rule_id.clone(),
         reason: record.reason.clone(),
-        source: source_name(record.source).to_string(),
+        source: source_name(record.source),
         confidence: record.confidence,
         manual: record.source == qcaa_core::model::Source::Manual,
         words: u32::from(record.decision == Decision::Count),
@@ -442,10 +461,10 @@ fn build_view(
             BlockView {
                 index: block.block_index,
                 text: block.raw_text.clone(),
-                block_type: block_type_name(block.block_type).to_string(),
+                block_type: block_type_name(block.block_type),
                 level: qcaa_core::ingest::heading_level_from_style(block.style_name.as_deref()),
-                region: qcaa_core::regions::region_name(block.region).to_string(),
-                decision: decision_name(record.decision).to_string(),
+                region: qcaa_core::regions::region_name(block.region),
+                decision: decision_name(record.decision),
                 rule: record.rule_id.clone(),
                 reason: record.reason.clone(),
                 manual: decisions
@@ -469,15 +488,14 @@ fn build_view(
             let words = table_words_of(&rows);
             TableView {
                 index: table.table_index,
-                region: qcaa_core::regions::region_name(table.region).to_string(),
-                suggestion: format!("{:?}", table.suggestion),
+                region: qcaa_core::regions::region_name(table.region),
+                suggestion: table_suggestion_name(table.suggestion),
                 confidence: table.suggestion_confidence,
                 answer: match answer {
                     TableAnswer::CountAll => "count_all",
                     TableAnswer::ExcludeAll => "exclude_all",
                     TableAnswer::HeadersOnly => "headers_only",
-                }
-                .to_string(),
+                },
                 words,
                 rows,
             }
@@ -507,9 +525,9 @@ fn build_view(
             NoteView {
                 uid,
                 text: note.text.clone(),
-                suggestion: format!("{:?}", note.suggestion),
+                suggestion: note_suggestion_name(note.suggestion),
                 confidence: note.suggestion_confidence,
-                decision: decision_name(decision).to_string(),
+                decision: decision_name(decision),
                 words: if decision == Decision::Count {
                     words
                 } else {

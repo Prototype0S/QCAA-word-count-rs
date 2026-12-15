@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +71,9 @@ pub struct DecisionRecord {
     pub decision: Decision,
     pub rule_id: Option<String>,
     pub confidence: Option<f32>,
-    pub reason: Option<String>,
+    /// Most auto-classification reasons are static text; keeping them
+    /// borrowed avoids one heap allocation per span on large documents.
+    pub reason: Option<Cow<'static, str>>,
     pub source: Source,
 }
 
@@ -98,7 +101,7 @@ impl DecisionRecord {
             decision,
             rule_id: Some(rule_id.into()),
             confidence: Some(confidence),
-            reason: Some(reason.into()),
+            reason: Some(Cow::Owned(reason.into())),
             source,
         }
     }
@@ -316,7 +319,7 @@ impl ChoiceRecord {
             decision: self.decision,
             rule_id: self.rule_id.clone(),
             confidence: Some(1.0),
-            reason: self.reason.clone(),
+            reason: self.reason.clone().map(Cow::Owned),
             source: self.source,
         }
     }

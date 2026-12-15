@@ -297,16 +297,22 @@ fn record(
     decision: Decision,
     rule: &str,
     confidence: f32,
-    why: &str,
+    why: &'static str,
     reason_prefix: &str,
     source: Source,
 ) -> DecisionRecord {
     let reason = if reason_prefix.is_empty() {
-        why.to_string()
+        std::borrow::Cow::Borrowed(why)
     } else {
-        format!("{reason_prefix}: {why}")
+        std::borrow::Cow::Owned(format!("{reason_prefix}: {why}"))
     };
-    DecisionRecord::new(decision, rule, confidence, reason, source)
+    DecisionRecord {
+        decision,
+        rule_id: Some(rule.to_string()),
+        confidence: Some(confidence),
+        reason: Some(reason),
+        source,
+    }
 }
 
 /// Classify one token. `equation_heavy` is computed per block/cell.
